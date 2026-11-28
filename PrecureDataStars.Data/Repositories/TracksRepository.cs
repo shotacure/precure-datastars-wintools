@@ -458,6 +458,8 @@ public sealed class TracksRepository : RepositoryBase
                    )              AS DisplayTitle,
                    t.youtube_art_track_id AS CurrentArtTrackId,
                    t.youtube_playability  AS CurrentPlayability,
+                   s.song_id              AS SongId,
+                   t.is_data_track        AS IsDataTrack,
                    -- CD は 75 frames = 1 秒。配信側の再生時間と突き合わせる比較キーにする。
                    CASE WHEN t.length_frames IS NULL OR t.length_frames = 0
                         THEN NULL ELSE ROUND(t.length_frames / 75) END AS LengthSeconds
@@ -473,7 +475,7 @@ public sealed class TracksRepository : RepositoryBase
         return await QueryListAsync<ArtTrackMatchRow>(sql, new { productCatalogNo }, ct).ConfigureAwait(false);
     }
 
-    /// <summary>配信音源（YouTube アートトラック）の動画 ID と埋め込み可否を一括更新する。 YouTubeMusicSync がプレイリストを展開したあとに、ディスク 1 枚分をまとめて書き戻す経路。 トラックの他項目には一切触れないため、Catalog で磨いた内容種別・タイトル表記・物理情報と競合しない。 <paramref name="assignments"/> は (catalog_no, track_no, sub_order) で既存行を指す前提で、 該当行が無ければその要素は単に 0 件更新となる（新規行は作らない）。</summary>
+    /// <summary>配信音源（YouTube アートトラック）の動画 ID・埋め込み可否・再生可否・公開時刻を一括更新する。 取り込み（Catalog）・発売後の探索（ArtTrackDetect）・定期の再確認（ArtTrackRefresh）が書き戻す経路。 トラックの他項目には一切触れないため、Catalog で磨いた内容種別・タイトル表記・物理情報と競合しない。 <paramref name="assignments"/> は (catalog_no, track_no, sub_order) で既存行を指す前提で、 該当行が無ければその要素は単に 0 件更新となる（新規行は作らない）。</summary>
     /// <param name="assignments">更新対象の割り当て。</param>
     /// <param name="checkedAt">埋め込み可否の確認時刻。全要素に同じ値を入れる。</param>
     /// <param name="ct">キャンセルトークン。</param>
@@ -487,6 +489,7 @@ public sealed class TracksRepository : RepositoryBase
               youtube_art_track_id = @YoutubeArtTrackId,
               youtube_embeddable   = @YoutubeEmbeddable,
               youtube_playability  = @YoutubePlayability,
+              youtube_published_at = @YoutubePublishedAt,
               youtube_checked_at   = @CheckedAt
             WHERE catalog_no = @CatalogNo
               AND track_no   = @TrackNo
@@ -502,6 +505,7 @@ public sealed class TracksRepository : RepositoryBase
                 a.YoutubeArtTrackId,
                 a.YoutubeEmbeddable,
                 a.YoutubePlayability,
+                a.YoutubePublishedAt,
                 CheckedAt = checkedAt
             })
             .ToList();
@@ -668,6 +672,13 @@ public sealed class ArtTrackMatchRow
     /// <summary>今の再生可否（<c>tracks.youtube_playability</c>）。再取り込みで、人が決めた 会員限定かどうかを引き継ぐのに使う。</summary>
     public string? CurrentPlayability { get; set; }
 
+    /// <summary>収録している歌の曲 ID（<c>songs.song_id</c>）。歌でないトラック（劇伴・ドラマなど）は NULL。
+    /// 発売後の探索で動画を割り当てたとき、変わった曲のページを検索エンジンへの送信の順番待ちに足すのに使う。</summary>
+    public int? SongId { get; set; }
+
+    /// <summary>データトラック（CD-EXTRA など）か。配信のアルバムには入らないので、発売後の探索の照合から外す。</summary>
+    public bool IsDataTrack { get; set; }
+
     /// <summary>トラックの再生時間（秒）。<c>length_frames</c> 未取得なら NULL。
     /// タイトルの表記が揺れても尺が合えば同じ曲とみなせるので、対応付けの手がかりに使う。</summary>
     public int? LengthSeconds { get; set; }
@@ -689,6 +700,10 @@ public sealed class ArtTrackAssignment
     /// <summary>再生可否（OK / PREMIUM_ONLY / UNPLAYABLE）。未確認は null。
     /// 埋め込み可でも Premium 会員限定のことがあるため、<see cref="YoutubeEmbeddable"/> とは別軸で持つ。</summary>
     public string? YoutubePlayability { get; set; }
+
+    /// <summary>動画が YouTube に公開された時刻（日本時間、<c>tracks.youtube_published_at</c>）。配信が始まった日として使う。
+    /// 動画 ID が無い、または API から取れなかったときは null。</summary>
+    public DateTime? YoutubePublishedAt { get; set; }
 }
 
 /// <summary>DiscBrowserForm 用のトラック行 DTO。TracksRepository が必要テーブルを LEFT JOIN して 翻訳済み表示値（種別名・タイトル・アーティスト・作詞/作曲/編曲・尺）を返却する。</summary>

@@ -4,6 +4,10 @@
 
 ### 開発中（次回リリース）
 
+- **ツール：発売後の配信音源（YouTube アートトラック）を探して書く `PrecureDataStars.ArtTrackDetect` を足した**（`ArtTrackDetect`〔新規〕・`ArtTrackDetectService`〔新規〕・`YouTubeDataApiClient.SearchVideoIdsAsync`〔新規〕・`ProductsRepository`・`TracksRepository`・`scripts/scheduled-art-track-detect.ps1`〔新規〕・`scripts/register-art-track-detect-task.ps1`〔新規〕・マイグレーション `v1.22.1_add_art_track_detect.sql`）：発売から 21〜90 日の商品を Data API の動画の検索で探し、全トラックがアルバム名・題・長さ・Released on でそろって合った商品だけ書く。合わなければ書かずに `AMBIGUOUS` にして知らせる。毎日 5:40 に動かし、書いた商品と曲のページを検索エンジンへの送信の順番待ちに足す。
+- **ツール・DB：配信音源の動画の公開時刻（`tracks.youtube_published_at`）を持つようにした**（`ArtTrackImportService`・`ArtTrackRefreshService`・`YouTubeDataApiClient`）：商品エディタの取り込みと定期の再確認でも、同じ `videos.list` の応答から取って書く。配信が始まった日として使う。
+- **DB：`db/schema.sql` に、配信音源の列（`products` の 4 列・`tracks` の 5 列）を DB と同じ定めで書いた**：今までは列が DB にあっても、`schema.sql` に書いていなかった。
+
 - **サイト：放送中・放送前の作品の予定の総話数を「全 51 話見込」の形にそろえ、作品一覧とエピソード一覧の OGP カードの文から「全」を外した**（`SeriesGenerator`・`EpisodesIndexGenerator`・`series-detail.sbn`・`_series-card-tv.sbn`・`_series-card-simple.sbn`）：総話数の見込みは「全 51 話（見込）」「（全 51 話の見込み）」「51 話（見込）」と書き方が分かれていた。期間に添える「（見込）」は今のまま。カードの文は「…スピンオフ 全作品」→「…スピンオフ大集合」、「歴代 TV シリーズの全話」→「歴代 TV シリーズの各話」。
 - **サイト：これからも増える数に付けていた「全」を外した**（`SeriesGenerator`・`CharactersGenerator`・`SongsGenerator`・`BooksGenerator`・`ProductsGenerator`・統計の 3 つの生成・一覧の冒頭文のテンプレート 5 つ）：作品一覧・キャラ一覧・歌の一覧・書籍の一覧・音楽商品の一覧の冒頭文と meta description（「全 71 作品」→「71 作品」など）と、統計のグラフの見出し（「全 1,109 話の分布」→「1,109 話の分布」）。続いている物の数に「全」を付けると、完結したように読めるため。作品の予定の総話数（「全 49 話」）と、1 つの題の字の数（「全 29 字」）は残した。
 - **サイト：TV の作品の、話が出る前の公式の発表（作品に付く仮のクレジット）を、話数なしの行として出し、本編に出た回から人・キャラごとにクレジットの実績へ切り替えるようにした**（`CreditInvolvementIndex`・`SeriesGenerator`・`CreatorsGenerator`・`CharactersGenerator`・`InvolvementRowBuilder`）：作品の数には入れ、話・回の数には入れない。メインスタッフには範囲なしで並ぶ。今までは TV の作品に付くクレジットを「(シリーズ全体)」の行として出し、スタッフ一覧などでは 1 話と数えていた。

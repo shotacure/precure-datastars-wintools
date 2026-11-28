@@ -16,7 +16,7 @@ namespace PrecureDataStars.Catalog.Common.Services;
 /// <c>videos.list</c>（50 件 1 ユニット）で問い合わせ直し、次のように反映する。
 /// </para>
 /// <list type="bullet">
-///   <item>応答にある動画：埋め込み可否と地域制限を取り直し、確認時刻を更新する。地域制限で日本では
+///   <item>応答にある動画：埋め込み可否・地域制限・公開時刻を取り直し、確認時刻を更新する。地域制限で日本では
 ///         再生できなくなっていれば <see cref="ArtTrackPlayability.Unplayable"/>、制限が外れていれば
 ///         未確認（null）に戻す。人が決めた会員限定かどうか（<see cref="ArtTrackPlayability.PremiumOnly"/> /
 ///         <see cref="ArtTrackPlayability.Ok"/>）には触れない。</item>
@@ -78,7 +78,7 @@ public sealed class ArtTrackRefreshService
             {
                 result.Changes.Add(new ArtTrackRefreshChange(r, ArtTrackRefreshChangeKind.Removed));
                 productsToReview.Add(r.ProductCatalogNo);
-                assignments.Add(Assignment(r, null, null, null));
+                assignments.Add(Assignment(r, null, null, null, null));
                 continue;
             }
 
@@ -108,7 +108,9 @@ public sealed class ArtTrackRefreshService
                 result.Changes.Add(new ArtTrackRefreshChange(r, ArtTrackRefreshChangeKind.Unblocked));
             }
 
-            assignments.Add(Assignment(r, r.YoutubeArtTrackId, embeddable, playability));
+            // 公開時刻（配信が始まった日）も同じ応答から取り直す（videos.list の part を増やしてもユニットは増えない）。
+            assignments.Add(Assignment(r, r.YoutubeArtTrackId, embeddable, playability,
+                ArtTrackImportService.PublishedAtLocal(details, r.YoutubeArtTrackId)));
         }
 
         result.ProductsMarkedAmbiguous = productsToReview.OrderBy(p => p, StringComparer.Ordinal).ToList();
@@ -133,7 +135,7 @@ public sealed class ArtTrackRefreshService
     }
 
     private static ArtTrackAssignment Assignment(
-        ArtTrackRefreshRow r, string? videoId, bool? embeddable, string? playability)
+        ArtTrackRefreshRow r, string? videoId, bool? embeddable, string? playability, DateTime? publishedAt)
         => new()
         {
             CatalogNo = r.CatalogNo,
@@ -141,7 +143,8 @@ public sealed class ArtTrackRefreshService
             SubOrder = r.SubOrder,
             YoutubeArtTrackId = videoId,
             YoutubeEmbeddable = embeddable,
-            YoutubePlayability = playability
+            YoutubePlayability = playability,
+            YoutubePublishedAt = publishedAt
         };
 }
 

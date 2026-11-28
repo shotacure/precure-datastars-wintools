@@ -108,6 +108,11 @@ public sealed class ArtTrackImportService
     public async Task ApplyAsync(
         ArtTrackImportPreview preview, bool confirmedByUser = false, CancellationToken ct = default)
     {
+        // 公開時刻（配信が始まった日）は、書き込む直前に、最後に決まった動画 ID で取り直す。
+        // 確認ダイアログで人が動画 ID を差し替えた行もあるため、プレビューの時点の値は使わない（50 件 1 ユニット）。
+        var finalIds = preview.Rows.Where(r => r.CatalogNo.Length > 0 && r.VideoId.Length > 0).Select(r => r.VideoId);
+        var published = await _api.GetVideoDetailsAsync(finalIds, ct).ConfigureAwait(false);
+
         var assignments = preview.Rows
             .Where(r => r.CatalogNo.Length > 0)
             .Select(r => new ArtTrackAssignment
@@ -118,7 +123,8 @@ public sealed class ArtTrackImportService
                 // 対応が付かなかったトラックは null を書いて割り当てを解除する。
                 YoutubeArtTrackId = r.VideoId.Length > 0 ? r.VideoId : null,
                 YoutubeEmbeddable = r.VideoId.Length > 0 ? r.Embeddable : null,
-                YoutubePlayability = r.VideoId.Length > 0 ? r.Playability : null
+                YoutubePlayability = r.VideoId.Length > 0 ? r.Playability : null,
+                YoutubePublishedAt = PublishedAtLocal(published, r.VideoId)
             })
             .ToList();
 
@@ -129,6 +135,12 @@ public sealed class ArtTrackImportService
             preview.ProductCatalogNo, preview.PlaylistId, status, now, ct).ConfigureAwait(false);
     }
 
+
+    /// <summary>動画の公開時刻を、DB に書く日本時間（UTC+9）に直す。動画 ID が空・詳細が取れなかったときは null。</summary>
+    internal static DateTime? PublishedAtLocal(IReadOnlyDictionary<string, YouTubeVideoDetail> details, string? videoId)
+        => !string.IsNullOrEmpty(videoId) && details.TryGetValue(videoId, out var d) && d.PublishedAt is { } p
+            ? p.ToOffset(TimeSpan.FromHours(9)).DateTime
+            : null;
 
     /// <summary>DB のトラック列とプレイリストの動画列を、並び順を保ったまま対応付ける。
     /// <para>

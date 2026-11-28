@@ -799,6 +799,12 @@ CREATE TABLE `products` (
   `notes` text CHARACTER SET utf8mb4 COLLATE utf8mb4_ja_0900_as_cs_ks,
   -- 外部リンク：詳細ページの末尾「外部リンク」セクションに公式ページとして出す。
   `official_url` varchar(1024) DEFAULT NULL,
+  -- 配信音源（YouTube アートトラック）の取り込み：アルバムのプレイリスト ID（人が商品の画面で貼る）・取り込み状態・照合の時刻と、
+  -- 発売後の探し（ArtTrackDetect）が最後に探しに行った時刻。再生に使う動画 ID はトラック（tracks.youtube_art_track_id）が持つ。
+  `youtube_art_track_playlist_id` varchar(64) DEFAULT NULL COMMENT 'YouTube のアルバム自動生成プレイリスト ID（OLAK5uy_...）。取り込みの種であり、再生時は tracks.youtube_art_track_id を使う',
+  `youtube_art_track_status` varchar(16) DEFAULT NULL COMMENT 'アートトラック取り込み状態：MATCHED / AMBIGUOUS / NOT_FOUND / MANUAL。NULL は未処理',
+  `youtube_art_track_checked_at` datetime DEFAULT NULL COMMENT 'アートトラック取り込み・照合の最終実行時刻',
+  `youtube_art_track_searched_at` datetime DEFAULT NULL COMMENT 'アートトラックを最後に探しに行った時刻（ArtTrackDetect。探す間を 3 日あける）',
   -- 配信版の ISRC を照らした Deezer の album id（DeezerIsrcSync が書く）。照合できなかった商品は NULL。
   `deezer_album_id` bigint DEFAULT NULL,
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1203,6 +1209,13 @@ CREATE TABLE `tracks` (
   `cd_text_title` varchar(255) DEFAULT NULL,
   `cd_text_performer` varchar(255) DEFAULT NULL,
   `notes` varchar(1024) DEFAULT NULL,
+  -- 配信音源（YouTube アートトラック）：再生に使う動画 ID・埋め込みの可否・再生の可否・確認の時刻（ArtTrackRefresh が 30 日以内に確かめ直す）と、
+  -- 動画が YouTube に公開された時刻（配信が始まった日。トップの新着に使う）。
+  `youtube_art_track_id` varchar(16) DEFAULT NULL COMMENT 'このトラックに対応する YouTube アートトラックの動画 ID。再生時はこの値を使う',
+  `youtube_embeddable` tinyint(1) DEFAULT NULL COMMENT '埋め込み再生可否（videos.list の status.embeddable）。NULL は未確認で、再生ボタンを出さない',
+  `youtube_playability` varchar(24) DEFAULT NULL COMMENT '配信音源の再生可否：OK / PREMIUM_ONLY / UNPLAYABLE。NULL は未確認。embeddable とは別軸で、埋め込み可でも Premium 限定のことがある',
+  `youtube_checked_at` datetime DEFAULT NULL COMMENT '埋め込み可否の最終確認時刻。配信移管でアートトラックが消えるため定期的に再確認する',
+  `youtube_published_at` datetime DEFAULT NULL COMMENT 'アートトラックの動画の公開の時刻（日本時間）。配信が始まった日として使う。CD の発売日とは別',
   -- 配信版の ISRC（DeezerIsrcSync が Deezer の公開 API から書く）。sub_order = 0 の親行にだけ持つ。
   -- CD と同じ値でも入れ、digital_isrc_checked_at が NULL なら未確認。
   `digital_isrc` char(12) DEFAULT NULL,

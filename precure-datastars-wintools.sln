@@ -35,6 +35,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrecureDataStars.DeezerIsrc
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrecureDataStars.EpisodeLinkSync", "PrecureDataStars.EpisodeLinkSync\PrecureDataStars.EpisodeLinkSync.csproj", "{0778918A-7159-45A8-B5AF-717848857B93}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrecureDataStars.ArtTrackDetect", "PrecureDataStars.ArtTrackDetect\PrecureDataStars.ArtTrackDetect.csproj", "{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -237,6 +239,18 @@ Global
 		{0778918A-7159-45A8-B5AF-717848857B93}.Release|x64.Build.0 = Release|Any CPU
 		{0778918A-7159-45A8-B5AF-717848857B93}.Release|x86.ActiveCfg = Release|Any CPU
 		{0778918A-7159-45A8-B5AF-717848857B93}.Release|x86.Build.0 = Release|Any CPU
+		{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}.Debug|x64.Build.0 = Debug|Any CPU
+		{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}.Debug|x86.Build.0 = Debug|Any CPU
+		{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}.Release|x64.ActiveCfg = Release|Any CPU
+		{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}.Release|x64.Build.0 = Release|Any CPU
+		{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}.Release|x86.ActiveCfg = Release|Any CPU
+		{4BCA5F24-0F15-4F4C-9DFA-F7CDD4980FF9}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

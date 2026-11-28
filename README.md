@@ -25,6 +25,7 @@ precure-datastars-wintools.sln
 ├── PrecureDataStars.AmazonSync … Creators API 画像一括取得・書籍取り込み（コンソール）
 ├── PrecureDataStars.TitleCharStatsRefresh … サブタイトル文字統計の作り直し（内部用コンソール）
 ├── PrecureDataStars.ArtTrackRefresh … 配信音源（YouTube アートトラック）の定期の再確認（内部用コンソール）
+├── PrecureDataStars.ArtTrackDetect … 配信音源（YouTube アートトラック）を発売後に探す（内部用コンソール）
 ├── PrecureDataStars.DeezerIsrcSync … 配信版の ISRC の取り込み（内部用コンソール）
 ├── PrecureDataStars.EpisodeLinkSync … 放送後のあらすじ・ラインナップ・予告のリンクの自動取り込み（内部用コンソール）
 │
@@ -59,7 +60,8 @@ precure-datastars-wintools.sln
 | **PrecureDataStars.SiteBuilder** | コンソール | Web 公開用の静的サイト生成ツール。ローカル MySQL の内容を読み出し、シリーズ・エピソードを中心とした静的 HTML 一式を `out/site/` に書き出す。テンプレートエンジンは Scriban、共通レイアウト＋コンテンツの 2 段レンダリング。エピソード詳細・人物／企業／プリキュア／キャラクター詳細・クリエイター・楽曲・劇伴・商品・統計の各ページ群を生成する。`CreditInvolvementIndex` 経由で「人物・企業・キャラごとにどのシリーズのどのエピソードに、どの役職で関与したか」を逆引きする。 |
 | **PrecureDataStars.AmazonSync** | コンソール | `products` テーブルから ASIN を持つ商品を抽出し、Creators API GetItems で `cover_image_url` を一括更新するバッチ。鮮度切れ判定（取得から 20 時間経過 or 未取得）で対象を絞り込み（Amazon アソシエイトの Creators API 使用要件で、画像のリンクの保存は最長 24 時間。本番デプロイの `scripts/deploy.ps1` がビルドの前に `--target all` で流し、毎日の定時デプロイで全件を取り直す。Amazon が答えたうえで画像が無かった側は保存していた URL を空にし、通信・応答の失敗があったものは書き換えずに次の巡回で取り直す）、巡回では ASIN を 10 件ずつまとめて GetItems で引き（まとめた要求が失敗したときはその 10 件を 1 件ずつ引き直す）、Creators API レート制限（1 TPS）順守のため各リクエスト間に 1.1 秒スリープを挟む。CLI オプションは `--all`（全件強制再取得）／`--asin B0XXXXXXXX`（単一テスト）／`--search "キーワード" --index Books`（検索の診断）／`--dry-run`（DB 更新せず表示のみ）／`--target products|books|all`（巡回対象の切替）。優先順位は CD ASIN → デジタル ASIN で、最初に画像 URL が取れた方を採用して `cover_image_source = amazon_cd` または `amazon_digital` で記録。書籍については表紙巡回（代表は紙優先）に加えて、`--import-book`（ASIN から書誌・書影・クレジットを組み立てて `books` へ登録）と `--attach-print --book-id N --print-asin X`（Kindle 版だけで登録済みの書籍へ紙版を合流）も担う。 |
 | **PrecureDataStars.TitleCharStatsRefresh** | コンソール（内部用） | 指定したエピソードの `title_text` を Episodes の保存時と同じ `TitleCharStatsBuilder` にかけ、`title_char_stats` を作り直す。サブタイトルを DB 直接で直したあとに使う。引数だけなら DB の統計との違いを表示するのみで、`--apply` を付けたときだけ違いのある話を 1 トランザクションで書き換える（`title_char_stats` 以外の列には触れない）。配布 ZIP には含めない。使い方は「エピソード管理」を参照。 |
-| **PrecureDataStars.ArtTrackRefresh** | コンソール（内部用） | 割り当て済みの配信音源（YouTube アートトラック）を YouTube Data API で確かめ直し、埋め込み可否・地域制限・確認時刻を更新する。消えた動画は割り当てを外し、変化のあった商品は取り込み状態を `AMBIGUOUS` に戻す。`scripts/deploy.ps1` が本番デプロイの最初に流す。配布 ZIP には含めない。使い方は「商品・ディスク管理画面」の「配信音源の取り込みと再確認」を参照。 |
+| **PrecureDataStars.ArtTrackRefresh** | コンソール（内部用） | 割り当て済みの配信音源（YouTube アートトラック）を YouTube Data API で確かめ直し、埋め込み可否・地域制限・公開時刻・確認時刻を更新する。消えた動画は割り当てを外し、変化のあった商品は取り込み状態を `AMBIGUOUS` に戻す。`scripts/deploy.ps1` が本番デプロイの最初に流す。配布 ZIP には含めない。使い方は「商品・ディスク管理画面」の「配信音源の取り込みと再確認」を参照。 |
+| **PrecureDataStars.ArtTrackDetect** | コンソール（内部用） | 発売から 21〜90 日の、取り込み状態が空の商品の配信音源（YouTube アートトラック）を YouTube Data API の検索で探し、全トラックがそろって合った商品だけ動画 ID を書く。合わないものがあれば書かずに `AMBIGUOUS` にして知らせる。タスクスケジューラから `scripts/scheduled-art-track-detect.ps1` 経由で毎日 5:40 に動かす。配布 ZIP には含めない。使い方は「商品・ディスク管理画面」の「配信音源の取り込みと再確認」を参照。 |
 | **PrecureDataStars.DeezerIsrcSync** | コンソール（内部用） | CD のトラックに、配信版の ISRC（`tracks.digital_isrc`）を Deezer の公開 API（認証なし）から取り込む。商品ごとに配信のアルバムを特定し（`products.deezer_album_id`）、「何枚目・何曲目」で突き合わせる。定時デプロイには組み込まず手で回す。配布 ZIP には含めない。使い方は「商品・ディスク管理画面」の「配信版の ISRC」を参照。 |
 | **PrecureDataStars.EpisodeLinkSync** | コンソール（内部用） | TV の各話の、放送後に公式から出るリンク（東映アニメーションのあらすじ `episodes.toei_anim_summary_url`・作品ラインナップ `toei_anim_lineup_url`・公式 YouTube チャンネルの予告 `youtube_trailer_url`）を見つけ、空の列にだけ書く。放送済みで主題歌の紐付けが空の回には、前の話の OP・ED を写す。タスクスケジューラから `scripts/scheduled-episode-links.ps1` 経由で動かす（日曜 9:00 から見続ける回と、毎日 5:50 の 1 回）。配布 ZIP には含めない。 |
 
@@ -95,7 +97,7 @@ mysql -u root -p < db/schema.sql
 
 ### 2. 接続文字列の設定
 
-DB 接続が必要なプロジェクト（Episodes / Catalog / CDAnalyzer / BDAnalyzer / SiteBuilder / AmazonSync / TitleCharStatsRefresh / ArtTrackRefresh / DeezerIsrcSync / EpisodeLinkSync）の `App.config.sample` を `App.config` にコピーし、接続文字列を設定する。Catalog と ArtTrackRefresh は、配信音源を扱うための YouTube Data API v3 の API キー（`appSettings` の `YouTube.ApiKey`）も設定する。EpisodeLinkSync も、公式 YouTube チャンネルの予告を探すのに同じキーを設定する。
+DB 接続が必要なプロジェクト（Episodes / Catalog / CDAnalyzer / BDAnalyzer / SiteBuilder / AmazonSync / TitleCharStatsRefresh / ArtTrackRefresh / ArtTrackDetect / DeezerIsrcSync / EpisodeLinkSync）の `App.config.sample` を `App.config` にコピーし、接続文字列を設定する。Catalog・ArtTrackRefresh・ArtTrackDetect は、配信音源を扱うための YouTube Data API v3 の API キー（`appSettings` の `YouTube.ApiKey`）も設定する。EpisodeLinkSync も、公式 YouTube チャンネルの予告を探すのに同じキーを設定する。
 
 ```xml
 <connectionStrings>
@@ -388,14 +390,33 @@ UDF ハードリンクの検出は、`VTS_*_1.VOB` のバイト数が全て同�
 
 **配信音源の取り込みと再確認**: 商品のアルバムが YouTube にアートトラック（レーベルが配信した音源に YouTube がジャケット画像を付けて自動生成する公式動画）として出ていれば、その動画 ID をトラックごとに持ち、サイトの再生ボタンで鳴らす。YouTube とのやりとりは YouTube Data API v3 だけで行い、動画ページを機械的に読むことはしない（YouTube の利用規約と YouTube API Services Developer Policies III.E.6 がスクレイピングを禁じているため）。
 
-- **取り込み**：商品エディタにアルバムのプレイリスト ID（`OLAK5uy_...`、プレイリストの URL を貼ってもよい）を入れて「展開...」を押すと、プレイリストを展開し、DB のトラックと並び順を保ったまま対応付けた確認ダイアログを出す。埋め込み可否（`status.embeddable`）と地域制限（`contentDetails.regionRestriction`。日本で再生できない動画は「日本で再生不可」）もこのとき API で取る。対応表を確かめて「書き込む」で `tracks.youtube_art_track_id` / `youtube_embeddable` / `youtube_playability` / `youtube_checked_at` を書く。「配信音源の一括取り込み」は対応表を見ずにまとめて書き、タイトルの合わない行が残った商品を `AMBIGUOUS` にする。
+- **取り込み**：商品エディタにアルバムのプレイリスト ID（`OLAK5uy_...`、プレイリストの URL を貼ってもよい）を入れて「展開...」を押すと、プレイリストを展開し、DB のトラックと並び順を保ったまま対応付けた確認ダイアログを出す。埋め込み可否（`status.embeddable`）と地域制限（`contentDetails.regionRestriction`。日本で再生できない動画は「日本で再生不可」）もこのとき API で取る。対応表を確かめて「書き込む」で `tracks.youtube_art_track_id` / `youtube_embeddable` / `youtube_playability` / `youtube_published_at` / `youtube_checked_at` を書く（`youtube_published_at` は動画が YouTube に公開された時刻〔日本時間〕で、配信が始まった日として使う。書く直前に、最後に決まった動画 ID で取り直す）。「配信音源の一括取り込み」は対応表を見ずにまとめて書き、タイトルの合わない行が残った商品を `AMBIGUOUS` にする。
 - **会員限定かどうか**：YouTube Music Premium 会員限定かどうかは Data API のどの項目にも現れないので、人が YouTube でその盤の曲を 1 つ開いて確かめ、確認ダイアログの「この盤は YouTube Music Premium 会員限定」で盤ごとに決める（会員限定かどうかはアルバム単位の配信条件で決まり、1 枚の中で混在しない）。チェック欄の初期値は前回の判断で、無ければ外れている。一括取り込みは前回の判断を引き継ぎ、無ければ未確認のまま書く。サイトは未確認を誰でも再生できる音源と同じに扱い、会員限定で再生できなかったときはプレイヤーがその場で検知する。
-- **再確認**：Developer Policies III.E.4 は、保存した API データを 30 日以内に取り直すか消すかを求めている。`PrecureDataStars.ArtTrackRefresh` が割り当て済みの全動画を `videos.list` で問い合わせ直し（50 件 1 ユニット。全件で 70 ユニットほど。50 件ずつの要求を 8 本まで同時に送る）、埋め込み可否・地域制限・確認時刻を更新する（全行を 1 つのトランザクションで確定する）。応答に無い動画（削除・非公開）は割り当てを外す。動画が消えた・埋め込めなくなった・日本で再生できなくなった商品は取り込み状態を `AMBIGUOUS` に戻すので、商品エディタの「展開...」で取り込み直す。人が決めた会員限定かどうかには触れない（地域制限が外れた音源は未確認に戻る）。API の不調で大量の動画が消えたように見えたときに割り当てをまとめて失わないよう、消える動画が 20 件か全体の 5% の多い方を超えたら書き込まずに止まる（終了コード 1）。`scripts/deploy.ps1` が本番デプロイの最初に流すので、ふだん手で動かすことはない。サイトは確認から 30 日を過ぎた音源に再生ボタンを出さず、その件数をビルド警告に出す。
+- **再確認**：Developer Policies III.E.4 は、保存した API データを 30 日以内に取り直すか消すかを求めている。`PrecureDataStars.ArtTrackRefresh` が割り当て済みの全動画を `videos.list` で問い合わせ直し（50 件 1 ユニット。全件で 70 ユニットほど。50 件ずつの要求を 8 本まで同時に送る）、埋め込み可否・地域制限・公開時刻・確認時刻を更新する（全行を 1 つのトランザクションで確定する）。応答に無い動画（削除・非公開）は割り当てを外す。動画が消えた・埋め込めなくなった・日本で再生できなくなった商品は取り込み状態を `AMBIGUOUS` に戻すので、商品エディタの「展開...」で取り込み直す。人が決めた会員限定かどうかには触れない（地域制限が外れた音源は未確認に戻る）。API の不調で大量の動画が消えたように見えたときに割り当てをまとめて失わないよう、消える動画が 20 件か全体の 5% の多い方を超えたら書き込まずに止まる（終了コード 1）。`scripts/deploy.ps1` が本番デプロイの最初に流すので、ふだん手で動かすことはない。サイトは確認から 30 日を過ぎた音源に再生ボタンを出さず、その件数をビルド警告に出す。
 
 ```bash
 dotnet run --project PrecureDataStars.ArtTrackRefresh -- --dry-run              # 書き込まずに結果だけ表示
 dotnet run --project PrecureDataStars.ArtTrackRefresh                            # 確かめ直して書き込む
 dotnet run --project PrecureDataStars.ArtTrackRefresh -- --allow-mass-removal   # 消えた動画が多くて止まったとき、中身を確かめたうえで通す
+```
+
+- **発売後に探す**：アートトラックは発売のおよそ 1 か月後に、トピックのチャンネル（「Release - Topic」など）へ自動で上がる。`PrecureDataStars.ArtTrackDetect` が、発売から 21〜90 日で取り込み状態が空の商品を、前に探してから 3 日あけて探す。アルバムのプレイリストは Data API の検索に出ず、トピックのチャンネルのアップロードの再生リストも取れないので、動画そのものを `search.list`（`type=video`、1 回 100 ユニット）で探す。まず商品の名前で 2 ページ探し、そこで相手の見つからない曲だけを「曲名＋商品の名前」で 1 回ずつ探し直す（商品の名前で 1 本も出なければ 1 曲目の題で 1 度だけ探す）。
+  - 概要欄が「Provided to YouTube by」で始まる動画だけを取り、次の 4 つで照らす：概要欄のアルバム名＝商品の名前（字の幅・大小・空白・『』「」・【】と [] の違いはそろえる）、題＝トラックの表示タイトル（取り込みと同じ比べ方。版の名前〔(TVサイズ) など〕も含める）、長さ＝CD のトラックの長さ ±2 秒、概要欄の「Released on」＝発売日。照らすトラックは `sub_order = 0` の行のうちデータトラックを除いた全トラック
+  - 全トラックがそろって合い、その商品の名前のアートトラックが余っていないときだけ、`tracks` の動画 ID・埋め込み可否・再生可否・公開時刻・確認時刻を書き、取り込み状態を `MATCHED` にする（プレイリスト ID は空のまま。再生可否は、日本で再生できない動画だけ `UNPLAYABLE`、ほかは未確認）。1 曲でも合わない・余るときは書かずに `AMBIGUOUS` にして知らせる。知らせには見つかったアートトラックを 1 本添えるので、そこからアルバムのプレイリストを開き、商品エディタの「展開...」で取り込む。同じ音源が別の商品（先行配信など）にもあると、YouTube の検索はその 1 本しか出さず、目当ての商品の動画が見つからないことがある
+  - 商品の名前のアートトラックが 1 本も無ければ、探した時刻（`products.youtube_art_track_searched_at`）だけを書く。発売から 90 日を過ぎても見つからなかった商品（1 度でも探したもの）は `NOT_FOUND` にする
+  - 1 回に使うユニットに上限がある（既定 3,000。日次の割り当て 10,000 は EpisodeLinkSync・ArtTrackRefresh と分け合う）。上限に届きそうになったら、残りの商品は書かずに次の回へ回す。見つからない商品は 1 点 300 ユニットほど、シングルは 300〜500、サウンドトラックは 2,000 前後使う
+  - 書いた商品と、その曲のページ（`/products/{代表品番}/`・`/songs/{曲 ID}/`）は、ツールが `[queue] ` を頭に付けて出し、`scripts/scheduled-art-track-detect.ps1` が `scripts/index-queue-add.ps1` で検索エンジンへの送信の順番待ちに足す（理由「配信開始」）。知らせること（`[notice] ` の行）があったときと失敗したときは Windows の通知を出す。経過は `%LOCALAPPDATA%\precure-datastars\art-track-detect.log` に追記する。始めの Release のビルドは `scripts/build-lock.ps1` の鍵で、ほかの定時のタスクと重ならないように行う
+  - `scripts/register-art-track-detect-task.ps1` で、毎日 5:40（6:00 の定時デプロイの前）に動くタスクを登録する。サイトに出るのは次の本番デプロイ
+
+```bash
+dotnet run --project PrecureDataStars.ArtTrackDetect -- --dry-run                        # 書き込まずに結果だけ表示
+dotnet run --project PrecureDataStars.ArtTrackDetect -- --dry-run --product MJSS-09407   # 1 点だけ、日数と探した時刻を問わずに試す
+dotnet run --project PrecureDataStars.ArtTrackDetect -- --budget 1500                    # 使うユニットの上限を変える（--today yyyy-MM-dd で基準の日も変えられる）
+```
+```powershell
+.\scripts\scheduled-art-track-detect.ps1 -DryRun          # 書かずに 1 回探す（順番待ちにも足さない）
+.\scripts\register-art-track-detect-task.ps1              # 毎日 05:40 に登録（-At で時刻を変える）
+.\scripts\register-art-track-detect-task.ps1 -Unregister
 ```
 
 **配信版の ISRC**: 同じ盤でも、配信では ISRC が CD と違う番号に振り直されていることがある（CD で別の盤と番号が重なっていた盤が、配信では直されているなど）。`PrecureDataStars.DeezerIsrcSync` が Deezer の公開 API（`https://api.deezer.com/`。認証なし、5 秒あたり 50 リクエストに収めて送る）から配信版の ISRC を取り、CD のトラック（媒体が CD のディスクの `sub_order=0` の親行。データトラックは除く）の `tracks.digital_isrc` と確認時刻 `digital_isrc_checked_at` に書く。CD と同じ値でも入れ、確認時刻が NULL のトラックは未確認。照らしたアルバムの id は `products.deezer_album_id` に残す。配信にだけある曲・配信限定の盤は、CD のトラックが無いので表せない。

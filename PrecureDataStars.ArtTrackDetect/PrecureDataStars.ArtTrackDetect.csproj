@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    PrecureDataStars.ArtTrackDetect
+      発売後の盤の配信音源（YouTube アートトラック）を YouTube Data API で探し、全トラックがそろって合った盤だけ
+      DB に書く内部用コンソール。タスクスケジューラから scripts/scheduled-art-track-detect.ps1 経由で毎日動かす。
+      配布 ZIP には含めない。処理は Catalog.Common の ArtTrackDetectService にあり、Catalog.Common が Windows 向けのため
+      ターゲットも net9.0-windows にそろえる。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <RootNamespace>PrecureDataStars.ArtTrackDetect</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PrecureDataStars.Data\PrecureDataStars.Data.csproj" />
+    <ProjectReference Include="..\PrecureDataStars.Catalog.Common\PrecureDataStars.Catalog.Common.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- App.config から接続文字列と API キーを読み出すため。 -->
+    <PackageReference Include="System.Configuration.ConfigurationManager" />
+  </ItemGroup>
+
+</Project>

@@ -333,10 +333,103 @@ public sealed class ProductsRepository : RepositoryBase
         await ExecuteAsync(sql, rows, ct).ConfigureAwait(false);
     }
 
+    /// <summary>発売後のアートトラックを探しに行く盤を選ぶ（ArtTrackDetect）。
+    /// 論理削除していない、取り込み状態が空（未処理）の盤のうち、発売日が
+    /// <paramref name="today"/> の <paramref name="fromDays"/> 日前から <paramref name="toDays"/> 日前までで、
+    /// 最後に探してから <paramref name="intervalDays"/> 日以上たったもの（探したことが無いものを含む）。発売日の古い順。</summary>
+    /// <param name="today">今日の日付。</param>
+    /// <param name="fromDays">発売から何日たったら探し始めるか。</param>
+    /// <param name="toDays">発売から何日まで探すか。</param>
+    /// <param name="intervalDays">探す間をあける日数。</param>
+    /// <param name="ct">キャンセルトークン。</param>
+    public async Task<IReadOnlyList<ArtTrackDetectCandidate>> GetArtTrackDetectCandidatesAsync(
+        DateTime today, int fromDays, int toDays, int intervalDays, CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT product_catalog_no            AS ProductCatalogNo,
+                   title                         AS Title,
+                   release_date                  AS ReleaseDate,
+                   youtube_art_track_searched_at AS SearchedAt
+              FROM products
+             WHERE is_deleted = 0
+               AND youtube_art_track_status IS NULL
+               AND release_date BETWEEN DATE_SUB(@Today, INTERVAL @ToDays DAY) AND DATE_SUB(@Today, INTERVAL @FromDays DAY)
+               AND (youtube_art_track_searched_at IS NULL
+                    OR youtube_art_track_searched_at <= DATE_SUB(@Today, INTERVAL @IntervalDays DAY))
+             ORDER BY release_date, product_catalog_no;
+            """;
+
+        return await QueryListAsync<ArtTrackDetectCandidate>(sql,
+            new { Today = today.Date, FromDays = fromDays, ToDays = toDays, IntervalDays = intervalDays }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>発売後の探しの期間を過ぎても見つからなかった盤を選ぶ（ArtTrackDetect が <c>NOT_FOUND</c> にする）。
+    /// 取り込み状態が空のまま、1 度でも探したことがあり、発売日が <paramref name="toDays"/> 日より前のもの。
+    /// 探したことの無い古い盤（探しを始める前からある盤）は対象にしない。</summary>
+    /// <param name="today">今日の日付。</param>
+    /// <param name="toDays">発売から何日まで探すか。</param>
+    /// <param name="ct">キャンセルトークン。</param>
+    public async Task<IReadOnlyList<ArtTrackDetectCandidate>> GetArtTrackDetectExpiredAsync(
+        DateTime today, int toDays, CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT product_catalog_no            AS ProductCatalogNo,
+                   title                         AS Title,
+                   release_date                  AS ReleaseDate,
+                   youtube_art_track_searched_at AS SearchedAt
+              FROM products
+             WHERE is_deleted = 0
+               AND youtube_art_track_status IS NULL
+               AND youtube_art_track_searched_at IS NOT NULL
+               AND release_date < DATE_SUB(@Today, INTERVAL @ToDays DAY)
+             ORDER BY release_date, product_catalog_no;
+            """;
+
+        return await QueryListAsync<ArtTrackDetectCandidate>(sql, new { Today = today.Date, ToDays = toDays }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>アートトラックを最後に探しに行った時刻（<c>youtube_art_track_searched_at</c>）と、
+    /// 必要なら取り込み状態・照合の時刻を書く（ArtTrackDetect の書き戻し経路）。
+    /// <paramref name="status"/> が null のときは状態と照合の時刻に触れず、探した時刻だけを書く（まだ見つからなかった盤）。
+    /// プレイリスト ID には触れない（探しはプレイリストを使わないため）。</summary>
+    /// <param name="productCatalogNo">対象商品の代表品番。</param>
+    /// <param name="searchedAt">探しに行った時刻。</param>
+    /// <param name="status">書く取り込み状態（<c>MATCHED</c> / <c>AMBIGUOUS</c> / <c>NOT_FOUND</c>）。null なら書かない。</param>
+    /// <param name="ct">キャンセルトークン。</param>
+    public async Task UpdateArtTrackSearchAsync(
+        string productCatalogNo, DateTime searchedAt, string? status, CancellationToken ct = default)
+    {
+        const string sql = """
+            UPDATE products SET
+              youtube_art_track_searched_at = @SearchedAt,
+              youtube_art_track_status      = COALESCE(@Status, youtube_art_track_status),
+              youtube_art_track_checked_at  = CASE WHEN @Status IS NULL THEN youtube_art_track_checked_at ELSE @SearchedAt END
+            WHERE product_catalog_no = @ProductCatalogNo;
+            """;
+
+        await ExecuteAsync(sql, new { ProductCatalogNo = productCatalogNo, SearchedAt = searchedAt, Status = status }, ct).ConfigureAwait(false);
+    }
+
     /// <summary>論理削除（is_deleted=1）。</summary>
     public async Task SoftDeleteAsync(string productCatalogNo, string? updatedBy, CancellationToken ct = default)
     {
         const string sql = "UPDATE products SET is_deleted = 1, updated_by = @UpdatedBy WHERE product_catalog_no = @ProductCatalogNo;";
         await ExecuteAsync(sql, new { ProductCatalogNo = productCatalogNo, UpdatedBy = updatedBy }, ct).ConfigureAwait(false);
     }
+}
+
+/// <summary>発売後のアートトラックを探しに行く盤 1 点（ArtTrackDetect）。</summary>
+public sealed class ArtTrackDetectCandidate
+{
+    /// <summary>代表品番。</summary>
+    public string ProductCatalogNo { get; set; } = "";
+
+    /// <summary>盤の名前（<c>products.title</c>）。アートトラックの概要欄のアルバム名と照らす。</summary>
+    public string Title { get; set; } = "";
+
+    /// <summary>発売日。アートトラックの概要欄の「Released on」と照らす。</summary>
+    public DateTime ReleaseDate { get; set; }
+
+    /// <summary>最後に探しに行った時刻。探したことが無ければ null。</summary>
+    public DateTime? SearchedAt { get; set; }
 }

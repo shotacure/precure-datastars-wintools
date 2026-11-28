@@ -11,18 +11,21 @@ using System.Threading.Tasks;
 namespace PrecureDataStars.Catalog.Common.Services;
 
 /// <summary>
-/// YouTube Data API v3 の薄いクライアント。配信音源（アートトラック）の取り込みと、
+/// YouTube Data API v3 の薄いクライアント。配信音源（アートトラック）の取り込み・発売後の探索と、
 /// 放送後のリンクの取り込み（EpisodeLinkSync の予告探し）に必要な読み取り操作だけを扱う。
 /// <list type="bullet">
 ///   <item><see cref="GetPlaylistItemsAsync"/>：アルバムのプレイリストを全件展開する（50 件 1 ユニット）。</item>
 ///   <item><see cref="GetPlaylistHeadAsync"/>：プレイリストの先頭の 1 ページだけを読む（1 回 1 ユニット）。
 ///     チャンネルのアップロードの再生リスト（<c>UU...</c>）は新しい順に並ぶので、新着を見るのに使う。</item>
-///   <item><see cref="GetVideoDetailsAsync"/>：動画の埋め込み可否・地域制限・再生時間を取得する（50 件 1 ユニット）。</item>
+///   <item><see cref="GetVideoDetailsAsync"/>：動画の埋め込み可否・地域制限・再生時間・題・概要欄・公開時刻を取得する（50 件 1 ユニット）。</item>
+///   <item><see cref="SearchVideoIdsAsync"/>：動画を検索する（1 ページ 100 ユニット）。発売後のアートトラックを探す
+///     ArtTrackDetect だけが使う。</item>
 /// </list>
 /// <para>
-/// 高コストな <c>search.list</c>（1 回 100 ユニット）は使わない。自動生成のアルバムプレイリスト
-/// （<c>OLAK5uy_...</c>）は Data API の検索対象に含まれず、そもそも探索手段として成立しないため、
-/// プレイリスト ID は人がプレイリストページの URL を貼って与える前提とする。
+/// 自動生成のアルバムプレイリスト（<c>OLAK5uy_...</c>）は Data API の検索対象に含まれず、トピックのチャンネル
+/// （「Release - Topic」）のアップロードの再生リストも取れないため、プレイリスト ID は人がプレイリストページの
+/// URL を貼って与える。発売後の探索は、プレイリストの代わりにアートトラックの動画そのものを
+/// <c>search.list</c>（<c>type=video</c>）で探す（1 回 100 ユニットと高いので、呼ぶ回数は呼び出し側が上限で抑える）。
 /// </para>
 /// <para>
 /// 日次クォータは既定 10,000 ユニット。本クライアントが使う 2 操作はいずれも 50 件 1 ユニットなので、
@@ -151,7 +154,8 @@ public sealed class YouTubeDataApiClient : IDisposable
         IEnumerable<string> chunk, CancellationToken ct)
     {
         var found = new List<KeyValuePair<string, YouTubeVideoDetail>>();
-        string url = $"{BaseUrl}videos?part=status,contentDetails&id={Uri.EscapeDataString(string.Join(",", chunk))}"
+        // part を増やしても videos.list の消費は 1 要求 1 ユニットのまま。snippet は題・概要欄・公開時刻のために読む。
+        string url = $"{BaseUrl}videos?part=status,contentDetails,snippet&id={Uri.EscapeDataString(string.Join(",", chunk))}"
                    + $"&key={Uri.EscapeDataString(_apiKey)}";
 
         using var doc = await GetJsonAsync(url, ct).ConfigureAwait(false);
@@ -181,17 +185,74 @@ public sealed class YouTubeDataApiClient : IDisposable
                     blockedInJapan = IsBlockedIn(rr, RegionJapan);
             }
 
+            string title = "", description = "";
+            DateTimeOffset? publishedAt = null;
+            if (item.TryGetProperty("snippet", out var sn))
+            {
+                if (sn.TryGetProperty("title", out var ti)) title = ti.GetString() ?? "";
+                if (sn.TryGetProperty("description", out var de)) description = de.GetString() ?? "";
+                if (sn.TryGetProperty("publishedAt", out var pa)
+                    && DateTimeOffset.TryParse(pa.GetString(), System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AssumeUniversal, out var p))
+                    publishedAt = p;
+            }
+
             found.Add(new(id, new YouTubeVideoDetail
             {
                 Embeddable = embeddable,
                 DurationSeconds = seconds,
                 BlockedInJapan = blockedInJapan,
-                Processed = processed
+                Processed = processed,
+                Title = title,
+                Description = description,
+                PublishedAt = publishedAt
             }));
         }
 
         return found;
     }
+
+    /// <summary>動画を検索し、見つかった動画 ID を検索の順に返す（<c>search.list</c>、<c>type=video</c>、地域は日本）。
+    /// 1 ページ（最大 50 件）ごとに <see cref="SearchPageUnits"/> ユニット使う。<paramref name="maxPages"/> ページ読むか、
+    /// 続きが無くなったら止める。読んだページ数も返すので、呼び出し側は使ったユニットを数えられる。</summary>
+    /// <param name="query">検索語。</param>
+    /// <param name="maxResultsPerPage">1 ページの件数（1〜50）。</param>
+    /// <param name="maxPages">読むページ数の上限（1 以上）。</param>
+    /// <param name="ct">キャンセルトークン。</param>
+    public async Task<YouTubeSearchResult> SearchVideoIdsAsync(
+        string query, int maxResultsPerPage, int maxPages, CancellationToken ct = default)
+    {
+        int size = Math.Clamp(maxResultsPerPage, 1, PageSize);
+        var ids = new List<string>();
+        string? pageToken = null;
+        int pagesRead = 0;
+        for (int page = 0; page < Math.Max(1, maxPages); page++)
+        {
+            pagesRead++;
+            string url = $"{BaseUrl}search?part=id&type=video&regionCode={RegionJapan}&maxResults={size}"
+                       + $"&q={Uri.EscapeDataString(query)}&key={Uri.EscapeDataString(_apiKey)}"
+                       + (pageToken is null ? "" : $"&pageToken={Uri.EscapeDataString(pageToken)}");
+
+            using var doc = await GetJsonAsync(url, ct).ConfigureAwait(false);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("items", out var items))
+            {
+                foreach (var item in items.EnumerateArray())
+                {
+                    if (item.TryGetProperty("id", out var idEl)
+                        && idEl.TryGetProperty("videoId", out var vid)
+                        && vid.GetString() is { Length: > 0 } v)
+                        ids.Add(v);
+                }
+            }
+            pageToken = root.TryGetProperty("nextPageToken", out var np) ? np.GetString() : null;
+            if (string.IsNullOrEmpty(pageToken)) break;
+        }
+        return new YouTubeSearchResult(ids.Distinct(StringComparer.Ordinal).ToList(), pagesRead);
+    }
+
+    /// <summary><see cref="SearchVideoIdsAsync"/> の 1 ページが使うユニット数。</summary>
+    public const int SearchPageUnits = 100;
 
     /// <summary>サイトの閲覧者がいる地域（ISO 3166-1 alpha-2）。地域制限はこの地域で再生できるかだけを見る。</summary>
     private const string RegionJapan = "JP";
@@ -262,9 +323,24 @@ public sealed class YouTubePlaylistVideo
     public string Title { get; set; } = "";
 }
 
-/// <summary>動画 1 件の付随情報（埋め込み可否と再生時間）。</summary>
+/// <summary><see cref="YouTubeDataApiClient.SearchVideoIdsAsync"/> の結果。</summary>
+/// <param name="VideoIds">見つかった動画 ID（検索の順、重なりなし）。</param>
+/// <param name="PagesRead">読んだページ数（1 ページ <see cref="YouTubeDataApiClient.SearchPageUnits"/> ユニット）。</param>
+public sealed record YouTubeSearchResult(IReadOnlyList<string> VideoIds, int PagesRead);
+
+/// <summary>動画 1 件の付随情報（埋め込み可否・再生時間・地域制限・題・概要欄・公開時刻）。</summary>
 public sealed class YouTubeVideoDetail
 {
+    /// <summary>動画の題（<c>snippet.title</c>）。</summary>
+    public string Title { get; set; } = "";
+
+    /// <summary>概要欄（<c>snippet.description</c>）。アートトラックは「Provided to YouTube by …」で始まり、
+    /// 曲名・歌唱・アルバム名・℗・Released on を空行で区切って並べる。</summary>
+    public string Description { get; set; } = "";
+
+    /// <summary>動画が公開された時刻（<c>snippet.publishedAt</c>）。アートトラックでは配信が始まった時刻として使う。</summary>
+    public DateTimeOffset? PublishedAt { get; set; }
+
     /// <summary>外部サイトでの埋め込み再生が許可されているか。</summary>
     public bool Embeddable { get; set; }
 

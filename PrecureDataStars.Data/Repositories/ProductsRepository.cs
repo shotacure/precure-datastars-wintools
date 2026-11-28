@@ -333,8 +333,20 @@ public sealed class ProductsRepository : RepositoryBase
         await ExecuteAsync(sql, rows, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// 発売後の探し（ArtTrackDetect）の対象から外す盤の条件（<c>products</c> を <c>p</c> と呼ぶ SQL の WHERE に足す）。
+    /// 配信のプレイリストと動画 ID は配信されている版 1 つにだけ入れる決まりなので、CD 以外のディスク（DVD・Blu-ray）を含む盤
+    /// （CD+DVD 盤など）と、題に「限定」を含む盤（限定盤）は探さない。配信の版は、同じ中身の通常盤の側で結び付く。
+    /// </summary>
+    private const string ArtTrackDetectEditionFilter = """
+               AND p.title NOT LIKE '%限定%'
+               AND NOT EXISTS (SELECT 1 FROM discs d
+                                WHERE d.product_catalog_no = p.product_catalog_no
+                                  AND d.media_format <> 'CD')
+        """;
+
     /// <summary>発売後のアートトラックを探しに行く盤を選ぶ（ArtTrackDetect）。
-    /// 論理削除していない、取り込み状態が空（未処理）の盤のうち、発売日が
+    /// 論理削除していない、取り込み状態が空（未処理）の盤のうち、CD+DVD 盤・限定盤（<see cref="ArtTrackDetectEditionFilter"/>）を除き、発売日が
     /// <paramref name="today"/> の <paramref name="fromDays"/> 日前から <paramref name="toDays"/> 日前までで、
     /// 最後に探してから <paramref name="intervalDays"/> 日以上たったもの（探したことが無いものを含む）。発売日の古い順。</summary>
     /// <param name="today">今日の日付。</param>
@@ -346,17 +358,18 @@ public sealed class ProductsRepository : RepositoryBase
         DateTime today, int fromDays, int toDays, int intervalDays, CancellationToken ct = default)
     {
         const string sql = """
-            SELECT product_catalog_no            AS ProductCatalogNo,
-                   title                         AS Title,
-                   release_date                  AS ReleaseDate,
-                   youtube_art_track_searched_at AS SearchedAt
-              FROM products
-             WHERE is_deleted = 0
-               AND youtube_art_track_status IS NULL
-               AND release_date BETWEEN DATE_SUB(@Today, INTERVAL @ToDays DAY) AND DATE_SUB(@Today, INTERVAL @FromDays DAY)
-               AND (youtube_art_track_searched_at IS NULL
-                    OR youtube_art_track_searched_at <= DATE_SUB(@Today, INTERVAL @IntervalDays DAY))
-             ORDER BY release_date, product_catalog_no;
+            SELECT p.product_catalog_no            AS ProductCatalogNo,
+                   p.title                         AS Title,
+                   p.release_date                  AS ReleaseDate,
+                   p.youtube_art_track_searched_at AS SearchedAt
+              FROM products p
+             WHERE p.is_deleted = 0
+               AND p.youtube_art_track_status IS NULL
+               AND p.release_date BETWEEN DATE_SUB(@Today, INTERVAL @ToDays DAY) AND DATE_SUB(@Today, INTERVAL @FromDays DAY)
+               AND (p.youtube_art_track_searched_at IS NULL
+                    OR p.youtube_art_track_searched_at <= DATE_SUB(@Today, INTERVAL @IntervalDays DAY))
+            """ + ArtTrackDetectEditionFilter + """
+             ORDER BY p.release_date, p.product_catalog_no;
             """;
 
         return await QueryListAsync<ArtTrackDetectCandidate>(sql,
@@ -365,7 +378,7 @@ public sealed class ProductsRepository : RepositoryBase
 
     /// <summary>発売後の探しの期間を過ぎても見つからなかった盤を選ぶ（ArtTrackDetect が <c>NOT_FOUND</c> にする）。
     /// 取り込み状態が空のまま、1 度でも探したことがあり、発売日が <paramref name="toDays"/> 日より前のもの。
-    /// 探したことの無い古い盤（探しを始める前からある盤）は対象にしない。</summary>
+    /// 探したことの無い古い盤（探しを始める前からある盤）と、CD+DVD 盤・限定盤（<see cref="ArtTrackDetectEditionFilter"/>）は対象にしない。</summary>
     /// <param name="today">今日の日付。</param>
     /// <param name="toDays">発売から何日まで探すか。</param>
     /// <param name="ct">キャンセルトークン。</param>
@@ -373,16 +386,17 @@ public sealed class ProductsRepository : RepositoryBase
         DateTime today, int toDays, CancellationToken ct = default)
     {
         const string sql = """
-            SELECT product_catalog_no            AS ProductCatalogNo,
-                   title                         AS Title,
-                   release_date                  AS ReleaseDate,
-                   youtube_art_track_searched_at AS SearchedAt
-              FROM products
-             WHERE is_deleted = 0
-               AND youtube_art_track_status IS NULL
-               AND youtube_art_track_searched_at IS NOT NULL
-               AND release_date < DATE_SUB(@Today, INTERVAL @ToDays DAY)
-             ORDER BY release_date, product_catalog_no;
+            SELECT p.product_catalog_no            AS ProductCatalogNo,
+                   p.title                         AS Title,
+                   p.release_date                  AS ReleaseDate,
+                   p.youtube_art_track_searched_at AS SearchedAt
+              FROM products p
+             WHERE p.is_deleted = 0
+               AND p.youtube_art_track_status IS NULL
+               AND p.youtube_art_track_searched_at IS NOT NULL
+               AND p.release_date < DATE_SUB(@Today, INTERVAL @ToDays DAY)
+            """ + ArtTrackDetectEditionFilter + """
+             ORDER BY p.release_date, p.product_catalog_no;
             """;
 
         return await QueryListAsync<ArtTrackDetectCandidate>(sql, new { Today = today.Date, ToDays = toDays }, ct).ConfigureAwait(false);

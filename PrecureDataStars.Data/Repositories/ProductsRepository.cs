@@ -337,8 +337,10 @@ public sealed class ProductsRepository : RepositoryBase
     /// 発売後の探し（ArtTrackDetect）の対象から外す盤の条件（<c>products</c> を <c>p</c> と呼ぶ SQL の WHERE に足す）。
     /// 配信のプレイリストと動画 ID は配信されている版 1 つにだけ入れる決まりなので、CD 以外のディスク（DVD・Blu-ray）を含む盤
     /// （CD+DVD 盤など）と、題に「限定」を含む盤（限定盤）は探さない。配信の版は、同じ中身の通常盤の側で結び付く。
+    /// ライブの会場などで配る特典の盤（商品の種別がライブ特典スペシャルCD〔<c>LIVE_NOVELTY</c>〕）は配信されないので探さない。
     /// </summary>
     private const string ArtTrackDetectEditionFilter = """
+               AND p.product_kind_code <> 'LIVE_NOVELTY'
                AND p.title NOT LIKE '%限定%'
                AND NOT EXISTS (SELECT 1 FROM discs d
                                 WHERE d.product_catalog_no = p.product_catalog_no
@@ -346,7 +348,7 @@ public sealed class ProductsRepository : RepositoryBase
         """;
 
     /// <summary>発売後のアートトラックを探しに行く盤を選ぶ（ArtTrackDetect）。
-    /// 論理削除していない、取り込み状態が空（未処理）の盤のうち、CD+DVD 盤・限定盤（<see cref="ArtTrackDetectEditionFilter"/>）を除き、発売日が
+    /// 論理削除していない、取り込み状態が空（未処理）の盤のうち、CD+DVD 盤・限定盤・ライブ特典の盤（<see cref="ArtTrackDetectEditionFilter"/>）を除き、発売日が
     /// <paramref name="today"/> の <paramref name="fromDays"/> 日前から <paramref name="toDays"/> 日前までで、
     /// 最後に探してから <paramref name="intervalDays"/> 日以上たったもの（探したことが無いものを含む）。発売日の古い順。</summary>
     /// <param name="today">今日の日付。</param>
@@ -378,7 +380,7 @@ public sealed class ProductsRepository : RepositoryBase
 
     /// <summary>発売後の探しの期間を過ぎても見つからなかった盤を選ぶ（ArtTrackDetect が <c>NOT_FOUND</c> にする）。
     /// 取り込み状態が空のまま、1 度でも探したことがあり、発売日が <paramref name="toDays"/> 日より前のもの。
-    /// 探したことの無い古い盤（探しを始める前からある盤）と、CD+DVD 盤・限定盤（<see cref="ArtTrackDetectEditionFilter"/>）は対象にしない。</summary>
+    /// 探したことの無い古い盤（探しを始める前からある盤）と、CD+DVD 盤・限定盤・ライブ特典の盤（<see cref="ArtTrackDetectEditionFilter"/>）は対象にしない。</summary>
     /// <param name="today">今日の日付。</param>
     /// <param name="toDays">発売から何日まで探すか。</param>
     /// <param name="ct">キャンセルトークン。</param>

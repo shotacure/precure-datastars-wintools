@@ -50,6 +50,8 @@ internal sealed class LookupCache : ILookupCache
     /// キャッシュ全消し。
     /// </summary>
     private Dictionary<string, int>? _personAliasNameCountMap;
+    /// <summary>見分けの括弧の付いた人物の名義の alias_id（<see cref="IsDisambiguatedPersonAliasAsync"/>）。初回に 1 度だけ引く。</summary>
+    private HashSet<int>? _disambiguatedPersonAliasIds;
     private Dictionary<string, int>? _characterAliasNameCountMap;
     private Dictionary<string, int>? _companyAliasNameCountMap;
 
@@ -106,6 +108,7 @@ internal sealed class LookupCache : ILookupCache
         _seriesTitleCache.Clear();
         _entryPreviewCache.Clear();
         _personAliasNameCountMap = null;
+        _disambiguatedPersonAliasIds = null;
         _characterAliasNameCountMap = null;
         _companyAliasNameCountMap = null;
     }
@@ -126,6 +129,17 @@ internal sealed class LookupCache : ILookupCache
                 .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         }
         return _personAliasNameCountMap.TryGetValue(name, out var c) ? c : 0;
+    }
+
+    /// <summary>
+    /// 名義の人物に見分けの括弧（persons.disambiguation）が付いているかを返す（CreditBulkInputEncoder の alias_id 明示記法出力判定用）。
+    /// 括弧の付いた人物は、同じ名前の名義が 1 件だけでも「名前#alias_id」で書き出す（名前だけだと、読み戻すときに
+    /// 同じ名前の別の人への取り違えの点検で止まるため）。
+    /// </summary>
+    public async Task<bool> IsDisambiguatedPersonAliasAsync(int aliasId)
+    {
+        _disambiguatedPersonAliasIds ??= new HashSet<int>(await _personAliasesRepo.GetAliasIdsOfDisambiguatedPersonsAsync());
+        return _disambiguatedPersonAliasIds.Contains(aliasId);
     }
 
     /// <summary>「同名 character_alias 件数」を返す（用法は <see cref="GetSameNamePersonAliasCountAsync"/> と同様）。</summary>

@@ -815,12 +815,14 @@ internal static class CreditBulkInputEncoder
         return AppendMisprintSuffix(body, e.CompanyMisprintText);
     }
 
-    /// <summary>DB に同名 person_alias が複数存在する場合のみ「<c>名前#alias_id</c>」形式の alias_id 明示記法を後置する。 名前が空 or alias_id が不明 / 負数 Pending のときは何もせず元名を返す。</summary>
+    /// <summary>DB に同名 person_alias が複数存在する場合と、名義の人物に見分けの括弧が付いている場合に「<c>名前#alias_id</c>」形式の alias_id 明示記法を後置する。 名前が空 or alias_id が不明 / 負数 Pending のときは何もせず元名を返す。</summary>
     private static async Task<string> AppendAliasIdSuffixIfAmbiguousPersonAsync(string name, int? aliasId, LookupCache cache)
     {
         if (string.IsNullOrEmpty(name) || aliasId is not int id || id <= 0) return name;
         int sameCount = await cache.GetSameNamePersonAliasCountAsync(name);
-        return sameCount >= 2 ? $"{name}#{id}" : name;
+        // 見分けの括弧の付いた人物は、同じ名前の名義が 1 件だけでも明示する（名前だけだと、読み戻すときに
+        // 同じ名前の別の人への取り違えの点検〔CreditBulkApplyService.CheckPersonJobGuardsAsync〕で止まるため）。
+        return sameCount >= 2 || await cache.IsDisambiguatedPersonAliasAsync(id) ? $"{name}#{id}" : name;
     }
 
     /// <summary>DB に同名 character_alias が複数存在する場合のみ「<c>名前#alias_id</c>」形式の alias_id 明示記法を後置する。</summary>

@@ -64,6 +64,12 @@ public sealed class CreditBulkApplyService
     /// <summary>役職マスタの全件キャッシュ。 プレビュー時の「未登録役職の新規登録候補警告」で参照する。</summary>
     private IReadOnlyList<Role>? _allRolesCache;
 
+    /// <summary>
+    /// 名義 → その主人物の見分けの括弧と、これまでの仕事の区分ごとの行の数（<see cref="CheckPersonJobGuardsAsync"/>）。
+    /// 入力中の点検は打つたびに走るので、ダイアログの間は名義ごとに 1 度だけ引く。
+    /// </summary>
+    private readonly Dictionary<int, PersonJobGuard?> _jobGuardCache = new();
+
     /// <summary>名前解決の結果として未解決だった役職表示名のリスト（<see cref="ResolveAsync"/> 後に参照）。 呼び出し側はこのリストを使って <c>QuickAddRoleDialog</c> をループ起動し、 ユーザーに role_code / name_en / role_format_kind を入力させる想定。</summary>
     public List<ParsedRole> UnresolvedRoles { get; } = new();
 
@@ -197,6 +203,16 @@ public sealed class CreditBulkApplyService
                 }
             }
         }
+
+        // 同じ名前の別の人へ取り違えてつながないための点検（CheckPersonJobGuardsAsync）。当たったら Draft に反映させずに止める。
+        // 呼び出し側（テキスト編集のデバウンス）は例外を「パースエラー」として扱い、Draft を前の成功状態のまま保って
+        // 警告ペインに理由を出す。名前を「名前#alias_id」か「*名前」に書き直すと通る。
+        if (clearExistingResults)
+        {
+            var blocks = await CheckPersonJobGuardsAsync(parsed, ct);
+            if (blocks.Count > 0)
+                throw new InvalidOperationException(string.Join(Environment.NewLine, blocks.Select(w => w.Message)));
+        }
     }
 
     /// <summary>未解決役職に対してユーザーが入力した結果を反映する。 呼び出し側は QuickAddRoleDialog を 1 件ずつ起動し、確定したら本メソッドで結果を流し込む。</summary>
@@ -308,6 +324,7 @@ public sealed class CreditBulkApplyService
             ct.ThrowIfCancellationRequested();
             await CheckSimilarPersonForParseAsync(name, lineNo, parsed, ct);
         }
+        parsed.Warnings.AddRange(await CheckPersonJobGuardsAsync(parsed, ct));
         foreach (var (name, lineNo) in characterNames)
         {
             ct.ThrowIfCancellationRequested();
@@ -367,6 +384,82 @@ public sealed class CreditBulkApplyService
                 Message = $"{lineNo} 行目: 人物名義「{name}」は新規登録候補です（マスタに既存名義および類似名義なし）。Apply 時に新規 person + alias を作成します。"
             });
         }
+    }
+
+    /// <summary>
+    /// 同じ名前の別の人へ取り違えてつながないための点検。人物の行（声の出演の声優を含む）が、名前だけ
+    /// （<c>名前#alias_id</c> の明示・<c>*名前</c> の強制新規・<c>旧 =&gt; 新</c> のリダイレクトでない）で既存の名義に当たったとき、
+    /// その名義の主人物に見分けの括弧（persons.disambiguation）が付いているか、今回の仕事の区分（声・スタッフ・音楽）が
+    /// その人物のこれまでの仕事に無ければ、止める警告（<see cref="WarningSeverity.Block"/>）を返す。
+    /// <see cref="ResolveAsync"/> は 1 件でもあれば Draft に反映させずに止め、<see cref="CheckSimilarNamesAsync"/> は警告に積む。
+    /// これまでの仕事が 1 行も無い人物は区分を照らさない。区分の数え方は <see cref="PersonAliasesRepository.GetPersonJobGuardByAliasAsync"/>。
+    /// 引き当てる名義は Apply と同じ（完全一致を優先し、無ければ空白を除いた一致の先頭）。同じ（名前・区分）は 1 回だけ警告する。
+    /// </summary>
+    private async Task<List<ParseWarning>> CheckPersonJobGuardsAsync(BulkParseResult parsed, CancellationToken ct)
+    {
+        var result = new List<ParseWarning>();
+        var allRoles = await GetAllRolesCachedAsync(ct);
+        var roleCodeByName = allRoles
+            .GroupBy(r => r.NameJa, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().RoleCode, StringComparer.Ordinal);
+        var musicRoles = new HashSet<string>(PersonAliasesRepository.MusicRoleCodes, StringComparer.Ordinal);
+
+        // 今回の仕事の区分：声の出演の行・役職が声の出演の名前だけの行は声、音楽の筋の役職は音楽、ほかはスタッフ。
+        var checks = new Dictionary<(string Name, string Job), int>();
+        foreach (var card in parsed.Cards)
+        foreach (var tier in card.Tiers)
+        foreach (var group in tier.Groups)
+        foreach (var role in group.Roles)
+        {
+            string? roleCode = role.ResolvedRoleCode
+                ?? (roleCodeByName.TryGetValue(role.DisplayName, out var rc) ? rc : null);
+            foreach (var block in role.Blocks)
+            foreach (var row in block.Rows)
+            foreach (var entry in row.Entries)
+            {
+                if (entry.Kind is not (ParsedEntryKind.Person or ParsedEntryKind.CharacterVoice)) continue;
+                if (entry.IsForcedNewPerson || entry.PersonAliasIdOverride.HasValue || entry.PersonOldName is not null) continue;
+                if (string.IsNullOrWhiteSpace(entry.PersonRawText)) continue;
+                string job = entry.Kind == ParsedEntryKind.CharacterVoice || roleCode == "VOICE CAST" ? "VOICE"
+                    : roleCode is not null && musicRoles.Contains(roleCode) ? "MUSIC" : "STAFF";
+                checks.TryAdd((entry.PersonRawText.Trim(), job), entry.LineNumber);
+            }
+        }
+
+        static string JobJa(string job) => job switch { "VOICE" => "声の出演", "MUSIC" => "音楽", _ => "スタッフの役職" };
+
+        foreach (var ((name, job), lineNo) in checks)
+        {
+            ct.ThrowIfCancellationRequested();
+            var hits = await _personAliasesRepo.FindByExactNameAsync(name, ct);
+            var alias = hits.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.Ordinal)) ?? hits.FirstOrDefault();
+            if (alias is null) continue;   // 新しく作る名義（別の点検が「新規登録候補」を出す）
+
+            if (!_jobGuardCache.TryGetValue(alias.AliasId, out var guard))
+            {
+                guard = await _personAliasesRepo.GetPersonJobGuardByAliasAsync(alias.AliasId, ct);
+                _jobGuardCache[alias.AliasId] = guard;
+            }
+            if (guard is null) continue;   // ユニット名義
+
+            int count = job switch { "VOICE" => guard.VoiceCount, "MUSIC" => guard.MusicCount, _ => guard.StaffCount };
+            bool hasDis = guard.Disambiguation is not null;
+            if (!hasDis && (!guard.HasAnyJob || count > 0)) continue;
+
+            string past = string.Join("・", new[] { ("VOICE", guard.VoiceCount), ("STAFF", guard.StaffCount), ("MUSIC", guard.MusicCount) }
+                .Where(x => x.Item2 > 0).Select(x => $"{JobJa(x.Item1)} {x.Item2} 行"));
+            if (past.Length == 0) past = "なし";
+            string why = hasDis ? $"見分けの括弧「{guard.Disambiguation}」の付いた人物" : $"{JobJa(job)}の仕事がまだ無い人物";
+            result.Add(new ParseWarning
+            {
+                Severity = WarningSeverity.Block,
+                LineNumber = lineNo,
+                Message = $"{lineNo} 行目: 人物名義「{name}」（alias_id={alias.AliasId}・person_id={guard.PersonId}）は、{why}です" +
+                          $"（これまでの仕事：{past}。今回：{JobJa(job)}）。同じ名前の別の人かもしれないので、名前だけではつなぎません。" +
+                          $"同じ人なら「{name}#{alias.AliasId}」、別の人なら「*{name}」で新しく作ってください（別の人なら、マスタ管理画面で両方の人物に見分けの括弧を付ける）。"
+            });
+        }
+        return result;
     }
 
     /// <summary>キャラクター名義のリアルタイム類似度判定。</summary>
@@ -2005,6 +2098,7 @@ public sealed class CreditBulkApplyService
     public void InvalidateMasterCaches()
     {
         _allRolesCache = null;
+        _jobGuardCache.Clear();
         _allPersonAliasesCache = null;
         _allCharacterAliasesCache = null;
         _allCompanyAliasesCache = null;

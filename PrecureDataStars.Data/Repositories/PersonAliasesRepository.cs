@@ -461,6 +461,99 @@ public sealed class PersonAliasesRepository : RepositoryBase
         return await QueryListAsync<string>(sql, new { aliasId }, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// クレジットの役職のうち「音楽」の区分に数えるもの（<see cref="GetPersonJobGuardByAliasAsync"/>）。
+    /// 振付・ダンス・主題歌プロモーションはスタッフ。TV・映画のクレジットの生成プログラム（db/data-fixes/_tools/person_jobs.py）と同じ一覧。
+    /// </summary>
+    public static readonly IReadOnlyList<string> MusicRoleCodes = new[]
+    {
+        "MUSIC", "MUSIC_SELECTION", "MUSIC_PRODUCER", "MUSIC_DIRECTOR", "MUSIC_SPECIAL_COOPERATION", "MUSIC_RECORDING",
+        "MUSIC_COOPERATION", "MUSICIAN_COORDINATION", "MUSIC_PRODUCTION", "MUSICAL_PRODUCE", "COMPOSITION", "LYRICS", "ARRANGEMENT",
+    };
+
+    /// <summary>
+    /// 名義の主人物（共同名義なら person_seq 最小）の見分けの括弧と、これまでの仕事の区分ごとの行の数を返す。
+    /// 区分：声＝クレジットの声の出演の行（CHARACTER_VOICE）と役職が声の出演（VOICE CAST）の名前だけの行、
+    /// キャラの声として歌った行（歌の録音・各話の主題歌の歌唱者の声優とスラッシュの声優）。
+    /// 音楽＝クレジットの音楽の筋の役職（<see cref="MusicRoleCodes"/>）、盤のクレジット・作詞作曲編曲・劇伴のクレジット、
+    /// 本人の名義の歌（歌唱者の PERSON とスラッシュの相方）。スタッフ＝それ以外のクレジットの役職。
+    /// 人物の名義を先に引き、それぞれの表をその名義だけで数える（表を丸ごと数えないので、入力中の点検で名前ごとに呼んでも重くない）。
+    /// 名義に人物が無い（ユニット名義）ときは null。
+    /// </summary>
+    public async Task<PersonJobGuard?> GetPersonJobGuardByAliasAsync(int aliasId, CancellationToken ct = default)
+    {
+        const string personSql = """
+            SELECT p.person_id AS PersonId, NULLIF(TRIM(p.disambiguation), '') AS Disambiguation
+            FROM person_alias_persons pap
+            JOIN persons p ON p.person_id = pap.person_id
+            WHERE pap.alias_id = @aliasId
+            ORDER BY pap.person_seq
+            LIMIT 1;
+            """;
+        var person = await QuerySingleOrDefaultAsync<GuardPersonRow>(personSql, new { aliasId }, ct).ConfigureAwait(false);
+        if (person is null) return null;
+        int personId = person.PersonId;
+
+        var aliases = await QueryListAsync<int>(
+            "SELECT alias_id FROM person_alias_persons WHERE person_id = @personId;", new { personId }, ct).ConfigureAwait(false);
+
+        const string countSql = """
+            SELECT job AS Job, COUNT(*) AS N FROM (
+                SELECT CASE WHEN be.entry_kind = 'CHARACTER_VOICE' OR r.role_code = 'VOICE CAST' THEN 'VOICE'
+                            WHEN r.role_code IN @musicRoles THEN 'MUSIC' ELSE 'STAFF' END AS job
+                  FROM credit_block_entries be
+                  JOIN credit_role_blocks b ON b.block_id = be.block_id
+                  JOIN credit_card_roles r  ON r.card_role_id = b.card_role_id
+                 WHERE be.entry_kind IN ('PERSON', 'CHARACTER_VOICE') AND be.person_alias_id IN @aliases
+                UNION ALL SELECT 'MUSIC' FROM music_credits  WHERE person_alias_id IN @aliases
+                UNION ALL SELECT 'MUSIC' FROM song_credits   WHERE person_alias_id IN @aliases
+                UNION ALL SELECT 'MUSIC' FROM bgm_cue_credits WHERE person_alias_id IN @aliases
+                UNION ALL SELECT 'MUSIC' FROM song_recording_singers WHERE billing_kind = 'PERSON' AND person_alias_id IN @aliases
+                UNION ALL SELECT 'MUSIC' FROM song_recording_singers WHERE slash_person_alias_id IN @aliases
+                UNION ALL SELECT 'VOICE' FROM song_recording_singers WHERE voice_person_alias_id IN @aliases
+                UNION ALL SELECT 'VOICE' FROM song_recording_singers WHERE slash_voice_person_alias_id IN @aliases
+                UNION ALL SELECT 'MUSIC' FROM episode_theme_song_singers WHERE billing_kind = 'PERSON' AND person_alias_id IN @aliases
+                UNION ALL SELECT 'MUSIC' FROM episode_theme_song_singers WHERE slash_person_alias_id IN @aliases
+                UNION ALL SELECT 'VOICE' FROM episode_theme_song_singers WHERE voice_person_alias_id IN @aliases
+                UNION ALL SELECT 'VOICE' FROM episode_theme_song_singers WHERE slash_voice_person_alias_id IN @aliases
+            ) x GROUP BY job;
+            """;
+        var counts = (await QueryListAsync<GuardCountRow>(countSql, new { aliases, musicRoles = MusicRoleCodes }, ct).ConfigureAwait(false))
+            .ToDictionary(x => x.Job, x => (int)x.N, StringComparer.Ordinal);
+        int Count(string job) => counts.TryGetValue(job, out int n) ? n : 0;
+        return new PersonJobGuard(personId, person.Disambiguation, Count("VOICE"), Count("STAFF"), Count("MUSIC"));
+    }
+
+    /// <summary>
+    /// 見分けの括弧（persons.disambiguation）の付いた人物の名義の alias_id をすべて返す。
+    /// 一括入力のエンコーダが、括弧の付いた人物の名義を「名前#alias_id」で書き出す判定に使う
+    /// （名前だけで書くと、読み戻すときに同じ名前の別の人への取り違えの点検で止まるため）。
+    /// </summary>
+    public async Task<IReadOnlyList<int>> GetAliasIdsOfDisambiguatedPersonsAsync(CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT DISTINCT pap.alias_id
+            FROM person_alias_persons pap
+            JOIN persons p ON p.person_id = pap.person_id
+            WHERE p.disambiguation IS NOT NULL AND TRIM(p.disambiguation) <> '' AND p.is_deleted = 0;
+            """;
+        return await QueryListAsync<int>(sql, null, ct).ConfigureAwait(false);
+    }
+
+    /// <summary><see cref="GetPersonJobGuardByAliasAsync"/> の人物の行の受け皿。</summary>
+    private sealed class GuardPersonRow
+    {
+        public int PersonId { get; set; }
+        public string? Disambiguation { get; set; }
+    }
+
+    /// <summary><see cref="GetPersonJobGuardByAliasAsync"/> の区分ごとの数の受け皿。</summary>
+    private sealed class GuardCountRow
+    {
+        public string Job { get; set; } = "";
+        public long N { get; set; }
+    }
+
     /// <summary>名義（<c>name</c> または <c>display_text_override</c>）の完全一致で検索する。
     /// 名寄せ・移行ツールが「フリーテキストと一致する alias」を引くのに使う。
     /// 加えて、姓名の間のスペース有無による表記揺れ（例：入力「本名陽子」⇄ DB「本名 陽子」）を吸収するため、

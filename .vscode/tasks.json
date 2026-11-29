@@ -9,6 +9,21 @@
   "version": "2.0.0",
   "tasks": [
     {
+      // フォルダを開いたときに Live Server（Go Live）を始めて、テスト出力をブラウザで開けるようにする。
+      // コマンドを実行するだけで、端末では何も走らせない（コマンドは値を返さないので、タスクはそこで終わる）。
+      // 自動で走るには、VS Code の設定 task.allowAutomaticTasks が "on" で、Live Server の拡張が入っていること。
+      "label": "Live Server を始める",
+      "detail": "フォルダを開いたときに自動で走る。テスト出力を配る Live Server（Go Live）を始める",
+      "command": "${command:extension.liveServer.goOnline}",
+      "runOptions": {
+        "runOn": "folderOpen"
+      },
+      "presentation": {
+        "reveal": "never"
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "Release Build",
       "detail": "リリース用の publish + ZIP 化を一括実行（フレームワーク依存、.NET ランタイム別途必要）",
       "type": "process",

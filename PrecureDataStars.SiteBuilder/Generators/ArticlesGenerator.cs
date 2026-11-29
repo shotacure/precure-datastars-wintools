@@ -413,7 +413,7 @@ public sealed class ArticlesGenerator
         var tags = meta.GetValueOrDefault("tags", "")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        var bodyHtml = WrapPhotos(FormatFootnoteRefs(Markdown.ToHtml(SeparateAdjacentFootnoteRefs(body), MarkdownPipeline)));
+        var bodyHtml = OpenLinksInNewTab(WrapPhotos(FormatFootnoteRefs(Markdown.ToHtml(SeparateAdjacentFootnoteRefs(body), MarkdownPipeline))));
 
         // 素材のフォルダは原稿のファイル名に合わせる（front-matter で slug を変えても、置き場は原稿の隣のまま）。
         var assetDir = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path));
@@ -457,6 +457,34 @@ public sealed class ArticlesGenerator
             var figcaption = caption != "" ? $"<figcaption>{caption}</figcaption>" : "";
             return $"{PhotoFigureOpen}><a class=\"photo-link\" href=\"{src}\"><img src=\"{src}\" alt=\"{alt}\" loading=\"lazy\" decoding=\"async\"></a>{figcaption}</figure>";
         });
+
+    /// <summary>
+    /// 本文のリンクを別のタブで開くようにする。外のサイトへのリンク（<c>http://</c>・<c>https://</c>）にも、サイトの中へのリンク
+    /// （<c>/</c> で始まるもの）にも、<c>target="_blank" rel="noopener"</c> を足す。原稿（Markdown のリンクと、表などに書いた生の HTML の
+    /// リンク）は書き換えず、組んだ後の HTML に付ける。次のリンクには手を入れない：
+    /// 脚注の参照と戻り（<c>#</c> で始まるページの中の移動）、写真の拡大のリンク（<c>photo-link</c>。photo-modal.js が受け持つ）、
+    /// 原稿で <c>target</c> を書いてあるリンク。
+    /// </summary>
+    private static string OpenLinksInNewTab(string html)
+        => AnchorOpenTagRegex.Replace(html, m =>
+        {
+            var attrs = m.Groups[1].Value;
+            if (AnchorTargetRegex.IsMatch(attrs) || attrs.Contains("class=\"photo-link\"", StringComparison.Ordinal)) return m.Value;
+            var href = ImgAttr(attrs, "href");
+            bool external = href.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || href.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+            if (!external && !href.StartsWith('/')) return m.Value;
+            // 原稿で rel を書いてあるリンクは、rel をそのままにして target だけ足す。
+            var added = AnchorRelRegex.IsMatch(attrs) ? " target=\"_blank\"" : " target=\"_blank\" rel=\"noopener\"";
+            return $"<a{attrs}{added}>";
+        });
+
+    /// <summary>a 要素の開きタグ（属性つき）。</summary>
+    private static readonly System.Text.RegularExpressions.Regex AnchorOpenTagRegex =
+        new(@"<a(\s[^>]*?)\s*>", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex AnchorTargetRegex =
+        new(@"(?:^|\s)target=", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex AnchorRelRegex =
+        new(@"(?:^|\s)rel=", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     /// <summary>img 要素の属性の並びから、名前の合う属性の値（逃がし済みのまま）を取り出す。無ければ空。</summary>
     private static string ImgAttr(string attrs, string name)

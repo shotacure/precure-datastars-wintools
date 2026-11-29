@@ -4,6 +4,7 @@
 
 ### 開発中（次回リリース）
 
+- **サイト：コラムの本文のリンクを別のタブで開くようにした**（`ArticlesGenerator.OpenLinksInNewTab`）：外のサイトへのリンクにも、サイトの中へのリンクにも `target="_blank" rel="noopener"` を付ける。原稿は書き換えず、組んだ後の HTML に付ける。脚注の参照と戻り・写真の拡大のリンクは今のまま。
 - **サイト：iPhone のホーム画面のアイコンを置いた**（`wwwroot/apple-touch-icon.png`・`apple-touch-icon-precomposed.png`）：サイトのアイコン（星とハート）の 180×180 の画像。iPhone は決まった名前のファイルを取りに来るので、ページの HTML は変えていない。
 - **サイト：サイトマップの更新日の判定で、head の link は正規の URL と別の形の同じページだけを情報に数えるようにした**（`StableContentHash` の版 4）：アイコンなどの link の指し先が変わっても、更新日は進まない。
 - **ツール：検索エンジンへの送信の順番待ちで、URL の形をそろえてから比べるようにした**（`scripts/index-queue-add.ps1`・`IndexQueue.NormalizeUrl`〔新規〕）：デプロイが足す行は日本語を % の形にした URL なので、日本語のままの URL を渡すと別の行になり、送った印も別の行に付いていた。渡された URL と一覧の URL を % の形にそろえ、そろえて同じになった行（URL と送った日時が同じ）は 1 行にまとめる。URL を渡さずに呼ぶと、今の一覧の形だけをそろえる。

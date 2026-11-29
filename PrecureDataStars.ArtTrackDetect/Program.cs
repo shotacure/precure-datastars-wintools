@@ -135,6 +135,9 @@ internal static class Program
         }
 
         Console.WriteLine($"  使ったユニット：{result.UnitsUsed}（検索 {result.SearchCount} 回）");
-        Console.WriteLine(result.Written ? "  DB へ書き込みました。" : "  DB へは書き込んでいません。");
+        // 書き込みを許した実行でも、探す盤が 0 なら DB には何も書いていないので、書いたようには出さない。
+        Console.WriteLine(!result.Written ? "  DB へは書き込んでいません。"
+            : result.Outcomes.Count == 0 ? "  DB へ書くものはありませんでした。"
+            : "  DB へ書き込みました。");
     }
 }

@@ -4,6 +4,7 @@
 
 ### 開発中（次回リリース）
 
+- **ツール：`PrecureDataStars.ArtTrackDetect` の結果の最後の行で、探す盤が 0 のときは「DB へ書くものはありませんでした。」と出すようにした**（`ArtTrackDetect`）：今までは何も書いていなくても「DB へ書き込みました。」と出ていた。
 - **ツール：次の回の予告の動画を、題のサブタイトルが DB と違っても入れるようにした**（`EpisodeLinkSyncService.ApplyTrailerAsync`）：作品と話数の合う公式の予告を正とし、予告の URL を入れたうえで、DB のサブタイトルが予告の題と違うことを知らせる。サブタイトルは書き換えない。
 - **ツール：発売後の配信音源（YouTube アートトラック）を探して書く `PrecureDataStars.ArtTrackDetect` を足した**（`ArtTrackDetect`〔新規〕・`ArtTrackDetectService`〔新規〕・`YouTubeDataApiClient.SearchVideoIdsAsync`〔新規〕・`ProductsRepository`・`TracksRepository`・`scripts/scheduled-art-track-detect.ps1`〔新規〕・`scripts/register-art-track-detect-task.ps1`〔新規〕・マイグレーション `v1.22.1_add_art_track_detect.sql`）：発売から 21〜90 日の商品（CD 以外のディスクを含む商品・名前に「限定」を含む商品・種別「ライブ特典スペシャルCD」「ラジオ」「ライブアルバム」「CDえほん」「ボーカルベストBOX」「コレクション」の商品・名前に「特典」を含む商品は除く）を Data API の動画の検索で探し、全トラックがアルバム名・題・長さ・Released on でそろって合った商品だけ書く。合わなければ書かずに `AMBIGUOUS` にして知らせる。毎日 5:40 に動かし、書いた商品と曲のページを検索エンジンへの送信の順番待ちに足す。
 - **ツール・DB：配信音源の動画の公開時刻（`tracks.youtube_published_at`）を持つようにした**（`ArtTrackImportService`・`ArtTrackRefreshService`・`YouTubeDataApiClient`）：商品エディタの取り込みと定期の再確認でも、同じ `videos.list` の応答から取って書く。配信が始まった日として使う。

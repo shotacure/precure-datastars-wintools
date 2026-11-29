@@ -4,6 +4,7 @@
 
 ### 開発中（次回リリース）
 
+- **ツール：配信音源の再確認（`PrecureDataStars.ArtTrackRefresh`）で、1 回目の応答に無かった動画をもう一度問い合わせ、2 回とも無かったものだけを外すようにした**（`ArtTrackRefreshService`・`ArtTrackRefresh`）：今までは 1 回の応答に無いだけで割り当てを外していた。公開中の動画が応答から一時的に抜けると、配信がある曲の再生ボタンが消えていた。
 - **サイト：全ページの head に、iPhone・iPad のホーム画面のアイコンの指定（`<link rel="apple-touch-icon">`）を足した**（`_layout.sbn`）：指定が無いと、iPad などが端末の大きさの名前（`/apple-touch-icon-152x152.png` など）を探しに来て見つからなかった。
 - **サイト：コラムのサイトマップの更新日を、原稿の前置きの日時（`updated`、無ければ `date`）で決めるようにした**（`PageRenderer.DeclareLastmod`〔新規〕・`ArticlesGenerator`・`SeoGenerator`・`article-detail.sbn`・`StableContentHash` の版 5）：今までは新しいコラムを出すたびに各コラムの「ほかのコラム」の一覧が変わり、全コラムの更新日が一緒に進んでいた。「ほかのコラム」と「前後の記事」は中身の印から伏せ、新しいコラムを出しただけでは変わったページに数えない。コラムの一覧の更新日は、コラムが増えると進む。
 - **サイト：コラムの本文のリンクを別のタブで開くようにした**（`ArticlesGenerator.OpenLinksInNewTab`）：外のサイトへのリンクにも、サイトの中へのリンクにも `target="_blank" rel="noopener"` を付ける。原稿は書き換えず、組んだ後の HTML に付ける。脚注の参照と戻り・写真の拡大のリンクは今のまま。

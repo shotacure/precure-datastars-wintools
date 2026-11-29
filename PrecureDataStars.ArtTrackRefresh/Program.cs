@@ -89,6 +89,9 @@ internal static class Program
     private static void Report(ArtTrackRefreshResult result)
     {
         Console.WriteLine($"  トラック {result.TrackCount} 件 / 動画 {result.VideoCount} 件を確かめました。");
+        // 1 回目の応答に無かった動画は、もう一度問い合わせてから消すかを決める。返ってきた分は消していない。
+        if (result.RecheckedVideoCount > 0)
+            Console.WriteLine($"  1 回目の応答に無かった動画 {result.RecheckedVideoCount} 件をもう一度問い合わせ、{result.RecoveredVideoCount} 件は返ってきたので消していません。");
 
         foreach (var group in result.Changes.GroupBy(c => c.Kind).OrderBy(g => g.Key))
         {

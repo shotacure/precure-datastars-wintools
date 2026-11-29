@@ -20,7 +20,8 @@ namespace PrecureDataStars.Catalog.Common.Services;
 ///         再生できなくなっていれば <see cref="ArtTrackPlayability.Unplayable"/>、制限が外れていれば
 ///         未確認（null）に戻す。人が決めた会員限定かどうか（<see cref="ArtTrackPlayability.PremiumOnly"/> /
 ///         <see cref="ArtTrackPlayability.Ok"/>）には触れない。</item>
-///   <item>応答に無い動画（削除・非公開）：動画 ID ごと消す。</item>
+///   <item>応答に無い動画（削除・非公開）：動画 ID ごと消す。ただし公開中の動画が 1 回の応答から一時的に
+///         抜けることがあるので、応答に無かった動画だけをその場でもう一度問い合わせ、2 回とも無かったものだけを消す。</item>
 /// </list>
 /// <para>
 /// 動画が消えた・埋め込めなくなった・日本で再生できなくなった商品は、取り込み状態を
@@ -68,7 +69,28 @@ public sealed class ArtTrackRefreshService
         var videoIds = rows.Select(r => r.YoutubeArtTrackId).Distinct(StringComparer.Ordinal).ToList();
         var details = await _api.GetVideoDetailsAsync(videoIds, ct).ConfigureAwait(false);
 
-        var result = new ArtTrackRefreshResult { TrackCount = rows.Count, VideoCount = videoIds.Count };
+        // 公開中の動画でも 1 回の応答から抜けることがある（2026-10-31 に公開中の 15 本が抜けた）。
+        // 応答に無かった動画だけをもう一度問い合わせ、返ってきたものは消さずに扱う（抜けた 50 本ごとに 1 ユニット）。
+        var missingIds = videoIds.Where(id => !details.ContainsKey(id)).ToList();
+        int recheckedVideos = missingIds.Count;
+        if (missingIds.Count > 0)
+        {
+            var retried = await _api.GetVideoDetailsAsync(missingIds, ct).ConfigureAwait(false);
+            if (retried.Count > 0)
+            {
+                var merged = new Dictionary<string, YouTubeVideoDetail>(details, StringComparer.Ordinal);
+                foreach (var kv in retried) merged[kv.Key] = kv.Value;
+                details = merged;
+            }
+        }
+
+        var result = new ArtTrackRefreshResult
+        {
+            TrackCount = rows.Count,
+            VideoCount = videoIds.Count,
+            RecheckedVideoCount = recheckedVideos,
+            RecoveredVideoCount = recheckedVideos - videoIds.Count(id => !details.ContainsKey(id)),
+        };
         var assignments = new List<ArtTrackAssignment>(rows.Count);
         var productsToReview = new HashSet<string>(StringComparer.Ordinal);
 
@@ -181,6 +203,12 @@ public sealed class ArtTrackRefreshResult
 
     /// <summary>確かめた動画数（同じ動画を複数のトラックが指すことがあるため、トラック数以下）。</summary>
     public int VideoCount { get; set; }
+
+    /// <summary>1 回目の応答に無く、もう一度問い合わせた動画の件数。</summary>
+    public int RecheckedVideoCount { get; set; }
+
+    /// <summary>もう一度の問い合わせで返ってきたので、消さなかった動画の件数。</summary>
+    public int RecoveredVideoCount { get; set; }
 
     /// <summary>変化があったトラック。</summary>
     public List<ArtTrackRefreshChange> Changes { get; } = new();

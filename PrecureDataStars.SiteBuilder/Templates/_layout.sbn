@@ -18,8 +18,11 @@
 
 {{## ──────── ファビコン & ブランドカラー ────────
      SVG ファビコンはモダンブラウザの大半が対応しており、スケーラブルかつ軽量。
-     theme-color はモバイルブラウザのアドレスバー色を指定（プリキュアピンク）。 ##}}
+     theme-color はモバイルブラウザのアドレスバー色を指定（プリキュアピンク）。
+     apple-touch-icon は iPhone・iPad のホーム画面のアイコン（180×180 の PNG。サイトの一番上に置いてある）。
+     指定が無いと、iPad などが端末の大きさの名前（/apple-touch-icon-152x152.png など）を探しに来て見つからない。 ##}}
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="theme-color" content="#ec4899">
 {{## 明るい配色だけのサイトであることをブラウザに伝える。「only」を付けないと Chrome などの自動ダーク化（端末がダークモードのときに色を反転させる機能）は止まらない。 ##}}
 <meta name="color-scheme" content="only light">

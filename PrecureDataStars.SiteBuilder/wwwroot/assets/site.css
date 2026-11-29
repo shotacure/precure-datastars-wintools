@@ -1517,6 +1517,8 @@ a.series-card-children-title:hover {
   font-variant-numeric: tabular-nums;
   font-size: 0.9em;
 }
+/* 作品のページの「これからの発表」の段：過去の作品の発表日は、途中で折らない 1 かたまりにする。 */
+.upcoming-date { white-space: nowrap; }
 /* サブタイトル分析のカード（文字数・漢字率・記号率）。カードの作りはパート尺統計と同じで、
    値の内訳（「漢字 3 / 全 14 字」）と、同じ順位の話数の書き添え（「同率 3 話」）を足す。 */
 .charinfo-list + .partstat-cards { margin-top: 16px; }

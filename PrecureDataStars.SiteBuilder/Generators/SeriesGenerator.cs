@@ -763,6 +763,46 @@ public sealed class SeriesGenerator
             .ToList();
     }
 
+    /// <summary>
+    /// ここ 5 作の、キャラクターのビジュアルとキャストの発表日（放送が始まる年の 1 月、年明け最初の放送日の朝）。
+    /// 次の作品のページの「これからの発表」の段に並べる。出典はコラム「次のプリキュアはいつ発表？」（/articles/announcement-timing/）。
+    /// 新しい作品の発表が済んだら、その作品を足して古い 1 作を外す。
+    /// </summary>
+    private static readonly (string Slug, DateOnly AnnouncedOn)[] PastCastAnnouncements =
+    {
+        ("2022tv", new DateOnly(2022, 1, 9)),
+        ("2023tv", new DateOnly(2023, 1, 8)),
+        ("2024tv", new DateOnly(2024, 1, 7)),
+        ("2025tv", new DateOnly(2025, 1, 5)),
+        ("2026tv", new DateOnly(2026, 1, 11)),
+    };
+
+    /// <summary>「これからの発表」の段に並べる、ここ 5 作の発表日の行（作品名は作品のページへのリンク）。</summary>
+    private IReadOnlyList<PastAnnouncementRow> BuildPastAnnouncements()
+    {
+        var rows = new List<PastAnnouncementRow>();
+        foreach (var (slug, on) in PastCastAnnouncements)
+        {
+            var series = _ctx.Series.FirstOrDefault(x => string.Equals(x.Slug, slug, StringComparison.Ordinal));
+            if (series is null) continue;
+            rows.Add(new PastAnnouncementRow
+            {
+                Title = series.Title,
+                Url = PathUtil.SeriesUrl(series.Slug),
+                DateLabel = $"{on.Year}年{on.Month}月{on.Day}日({"日月火水木金土"[(int)on.DayOfWeek]})"
+            });
+        }
+        return rows;
+    }
+
+    /// <summary>「これからの発表」の段の 1 行（過去の作品の発表日）。</summary>
+    private sealed class PastAnnouncementRow
+    {
+        public string Title { get; set; } = "";
+        public string Url { get; set; } = "";
+        public string DateLabel { get; set; } = "";
+    }
+
     /// <summary>放送見込み注記の表示文字列（「（見込）」）。テンプレ側で nowrap の別 span に入れて列幅のガタつきを防ぐ。</summary>
     private const string EstimateNote = "（見込）";
 
@@ -1510,14 +1550,27 @@ public sealed class SeriesGenerator
             NextUrl = nextSeries is null ? "" : PathUtil.SeriesUrl(nextSeries.Slug),
             NextLabel = nextSeries?.Title ?? "",
             // 列の端（最初の TV シリーズ・最新の映画）でも、無い側を薄く出すためにナビ自体は表示する。
-            HasPrevNextNav = s.KindCode is "TV" or "MOVIE" or "SPRING"
+            HasPrevNextNav = s.KindCode is "TV" or "MOVIE" or "SPRING",
+            // 「これからの発表」の段：放送が始まる前の本線の TV シリーズで、キャラクターもメインスタッフもまだ無いときだけ出す。
+            UpcomingAnnouncements = _ctx.IsMainlineTvSeries(s.SeriesId)
+                    && s.StartDate > DateOnly.FromDateTime(_ctx.BuildStartedAt.LocalDateTime)
+                    && precureRows.Count == 0 && keyStaffSections.Count == 0
+                ? BuildPastAnnouncements()
+                : Array.Empty<PastAnnouncementRow>()
         };
 
         // 説明文を実データから動的構築する。
         // 「シリーズ名・放送開始年・話数・主役プリキュア声優」を含めて、SERP / OGP / Twitter Card で
         // シリーズ単位の個別性が立つようにする。140 字目安。
+        // 本線の TV シリーズは、何作目か（放送開始の早い順の番号）と、放送が始まる前かを渡す。
+        int mainlineOrdinal = _ctx.IsMainlineTvSeries(s.SeriesId)
+            ? _ctx.Series.Where(x => _ctx.IsMainlineTvSeries(x.SeriesId)).OrderBy(x => x.StartDate).ThenBy(x => x.SeriesId)
+                .Select((x, i) => (x.SeriesId, No: i + 1)).First(x => x.SeriesId == s.SeriesId).No
+            : 0;
+        bool notYetStarted = s.StartDate > DateOnly.FromDateTime(_ctx.BuildStartedAt.LocalDateTime);
         var metaDescription = BuildSeriesMetaDescription(s, precureRows, seriesEstimated, petitcureEpisodeRows.Count > 0,
-            _ctx.Petitcure.EpisodesBySeries.TryGetValue(s.SeriesId, out var petitcureEps) && petitcureEps.Count > 0 ? petitcureEps.Max(e => (int)e.EpNo) : 0);
+            _ctx.Petitcure.EpisodesBySeries.TryGetValue(s.SeriesId, out var petitcureEps) && petitcureEps.Count > 0 ? petitcureEps.Max(e => (int)e.EpNo) : 0,
+            mainlineOrdinal, notYetStarted);
 
         // JSON-LD（TVSeries / Movie）
         // 後段：略称（series.title_short）は生成・UI ともに一切使わない方針。
@@ -1694,13 +1747,20 @@ public sealed class SeriesGenerator
     /// の形で 150 字ほどに収める（作品名はページ名に出ているので入れない）。
     /// 話数が見込み（<paramref name="episodesEstimated"/>）の作品は、本文の「（見込）」と同じく言い切らずに「（全 50 話の見込み）」とする。
     /// YouTube で配信するショートアニメ（<paramref name="isWebShort"/>。ぷちきゅあ）は「2025 年 4 月配信開始のショートアニメ（#86 まで配信）」とする（配信した最新の話数は <paramref name="webShortLatestEpNo"/>）。
+    /// 本線の TV シリーズ（<paramref name="mainlineOrdinal"/> が 1 以上）は、プリキュアシリーズの何作目かを言う。
+    /// 放送中・放送済みの作品は、説明文の最後に「。プリキュアシリーズ第1作」と添える（頭には置かない）。
+    /// 放送が始まる前の作品（<paramref name="notYetStarted"/>）は、作品名で探されるので頭に置き、放送開始日を日まで言って「（見込）」を添え、
+    /// キャラクターがまだ無ければ「キャラクター・キャストは未発表」と言う
+    /// （「プリキュアシリーズ第24作『ファンたじっくプリキュア！』（ファンタジックプリキュア）。2027年2月7日（見込）放送開始の TV シリーズ（全 50 話見込）。キャラクター・キャストは未発表」）。
     /// </summary>
     private static string BuildSeriesMetaDescription(
         Series s,
         IReadOnlyList<SeriesPrecureRow> precureRows,
         bool episodesEstimated,
         bool isWebShort = false,
-        int webShortLatestEpNo = 0)
+        int webShortLatestEpNo = 0,
+        int mainlineOrdinal = 0,
+        bool notYetStarted = false)
     {
         const int targetMaxChars = 150;
         bool isMovie = s.KindCode == "MOVIE" || s.KindCode == "MOVIE_SHORT" || s.KindCode == "SPRING";
@@ -1708,6 +1768,30 @@ public sealed class SeriesGenerator
         string kindPhrase = isWebShort ? "のショートアニメ" : "の TV シリーズ";
 
         var sb = new System.Text.StringBuilder();
+        string ordinalPhrase = mainlineOrdinal > 0 ? $"プリキュアシリーズ第{mainlineOrdinal}作" : "";
+        // 放送が始まる前の本線の TV シリーズ：「プリキュアシリーズ第24作『作品名』（読み）。2027年2月7日（見込）放送開始の TV シリーズ（全 50 話見込）。…」
+        if (notYetStarted && mainlineOrdinal > 0 && s.IsStartDateExact)
+        {
+            sb.Append(ordinalPhrase).Append('『').Append(s.Title).Append('』');
+            if (!string.IsNullOrWhiteSpace(s.TitleKana)) sb.Append('（').Append(s.TitleKana!.Trim()).Append('）');
+            sb.Append('。').Append(s.StartDate.Year).Append('年').Append(s.StartDate.Month).Append('月').Append(s.StartDate.Day).Append('日')
+                .Append(EstimateNote).Append("放送開始の TV シリーズ");
+            if (s.Episodes.HasValue && s.Episodes.Value > 0)
+                sb.Append("（全 ").Append(s.Episodes.Value).Append(episodesEstimated ? " 話見込）" : " 話）");
+            var announced = precureRows
+                .Where(p => !string.IsNullOrWhiteSpace(p.TransformName) && !string.IsNullOrWhiteSpace(p.VoiceActorName))
+                .Take(2).Select(p => $"{p.TransformName}（声：{p.VoiceActorName}）").ToList();
+            if (announced.Count > 0)
+            {
+                bool moreAnnounced = precureRows.Count(p => !string.IsNullOrWhiteSpace(p.VoiceActorName)) > announced.Count;
+                sb.Append('。').Append(string.Join("、", announced)).Append(moreAnnounced ? "ほか" : "");
+            }
+            else if (precureRows.Count == 0)
+            {
+                sb.Append("。キャラクター・キャストは未発表");
+            }
+            return sb.ToString();
+        }
         // 読み（series.title_kana）のある作品は、頭に「『作品名』（読み）。」を置く。題の字と検索で打たれる字が違う作品
         // （『ファンたじっくプリキュア！』は「ファンタジックプリキュア」で探される）を、説明文でも見つけられるようにする。
         if (!string.IsNullOrWhiteSpace(s.TitleKana))
@@ -1745,6 +1829,8 @@ public sealed class SeriesGenerator
             string fragment = "。" + string.Join("、", precures) + (more ? "ほか" : "");
             if (sb.Length + fragment.Length <= targetMaxChars) sb.Append(fragment);
         }
+        // 本線の TV シリーズは、最後に何作目かを添える。
+        if (ordinalPhrase.Length > 0) sb.Append('。').Append(ordinalPhrase);
         return sb.ToString();
     }
 
@@ -2420,6 +2506,11 @@ public sealed class SeriesGenerator
 
     private sealed class SeriesDetailModel
     {
+        /// <summary>
+        /// 「これからの発表」の段に並べる、ここ 5 作の発表日。放送が始まる前の本線の TV シリーズで、キャラクターもメインスタッフも
+        /// まだ無いときだけ入る（空なら段を出さない）。
+        /// </summary>
+        public IReadOnlyList<PastAnnouncementRow> UpcomingAnnouncements { get; set; } = Array.Empty<PastAnnouncementRow>();
         public SeriesDetailView Series { get; set; } = new();
         /// <summary>販売中の商品の枠の置き場に書く作品 ID。この作品に出す設定の商品が無ければ 0（置き場を出さない）。</summary>
         public int ShopSeriesId { get; set; }

@@ -444,7 +444,9 @@ public sealed class CharactersGenerator
         };
         var layout = new LayoutModel
         {
-            PageTitle = "歴代キャラクター",
+            // 題（<title>・og:title）は、検索で打たれる言葉（「プリキュア キャラクター 一覧」）をそのまま入れた形。
+            // ページの見出し・パンくず・カードの見出しは「歴代キャラクター」のまま。
+            PageTitle = "歴代プリキュアキャラクター一覧",
             // 本文リード行と同じ母数をカードにも置く。
             OgCard = new OgCardSpec(Kicker: "", Title: "歴代キャラクター")
             {
@@ -457,8 +459,8 @@ public sealed class CharactersGenerator
                     new OgCardBadge("作品", $"{sections.Count}作")
                 }
             },
-            // ページの冒頭文（characters-index.sbn の .lead）と同じ文。
-            MetaDescription = $"プリキュア・妖精たち・敵・とりまく人々、歴代のキャラクター {characters.Count} 名",
+            // 説明文は、頭で何の一覧かを言い、続けてページの冒頭文（characters-index.sbn の .lead）と同じ顔ぶれと数を言う。
+            MetaDescription = $"歴代プリキュアシリーズのキャラクター一覧。プリキュア・妖精たち・敵・とりまく人々 {characters.Count} 名",
             // 一覧の構造化データ（ItemList）：一覧の並び（作品ごとの節の順）に、個別のページを持つキャラと「その他のキャラクター」のページ。
             JsonLd = ItemListJsonLd.Build(_ctx.Config.BaseUrl, "歴代キャラクター", IndexItemListItems(sections)),
             Breadcrumbs = new[]

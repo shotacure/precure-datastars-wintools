@@ -94,6 +94,22 @@
     </div>
   </section>
 
+  {{## これからの発表。放送が始まる前の作品で、キャラクターもメインスタッフもまだ無いときだけ出す。
+       まだ発表されていないことと、ここ 5 作の発表日、発表されたらこのページに載せることを伝える。 ##}}
+  {{~ if (array.size UpcomingAnnouncements) > 0 ~}}
+  <section id="upcoming-announcements">
+    <h2>これからの発表</h2>
+    <p>キャラクター・キャスト・スタッフは、まだ発表されていません。</p>
+    <p>ここ 5 作では、キャラクターのビジュアルとキャストは、放送が始まる年の 1 月、年明け最初の放送日の朝に発表されています。</p>
+    <ul>
+      {{~ for a in UpcomingAnnouncements ~}}
+      <li>『<a href="{{ a.Url }}">{{ a.Title | html.escape }}</a>』 <span class="upcoming-date">{{ a.DateLabel }}</span></li>
+      {{~ end ~}}
+    </ul>
+    <p>発表されたら、このページに載せます。くわしくはコラム「<a href="/articles/announcement-timing/">次のプリキュアはいつ発表？ 歴代TVシリーズ解禁タイミングの変遷</a>」へ。</p>
+  </section>
+  {{~ end ~}}
+
   {{## 販売中の商品の枠の置き場。中身は shop-box.js が /shop-items.json を読んで描く（Amazon で売られている商品だけ。
        無ければ枠ごと出ない）。置き場は、この作品に出す設定の商品があるときだけ出す。 ##}}
   {{~ if ShopSeriesId > 0 ~}}

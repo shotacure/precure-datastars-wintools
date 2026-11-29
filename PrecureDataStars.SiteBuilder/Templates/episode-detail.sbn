@@ -427,12 +427,62 @@
        解禁前の話は題名の文字そのものが並ぶので、節に解禁時刻を付け、解禁されるか閲覧者が先の題を見る設定にするまで
        節ごと隠す（subtitle-embargo.js が is-revealed を付け外しする）。 ##}}
   <!--volatile-->
-  {{~ if TitleCharInfoHtml != "" ~}}
+  {{## 節は、文字のタイル（初出・唯一・久しぶりの字）か偏差値カードのどちらかがあれば出す。
+       タイルにする字が 1 つも無い話でも、偏差値カードは出る。 ##}}
+  {{~ if TitleCharInfoHtml != "" || (array.size SubtitleMetricCards) > 0 ~}}
   <section id="subtitle-char-info"{{ if TitleCharInfoRevealAt != "" }} class="subtitle-char-info-guard" data-reveal-at="{{ TitleCharInfoRevealAt }}"{{ end }}>
-    <h2>サブタイトル分析<span class="help-tip" tabindex="0">?<span class="help-tip-text">サブタイトルに使われている文字を 1 文字ずつ取り出して、プリキュアシリーズの中で「初登場の文字」「ここでしか使われていない文字」「久しぶりに登場した文字」を見つけ出します。</span></span></h2>
+    <h2>サブタイトル分析<span class="help-tip" tabindex="0">?<span class="help-tip-text">サブタイトルに使われている文字を 1 文字ずつ取り出して、プリキュアシリーズの中で「初登場の文字」「ここでしか使われていない文字」「久しぶりに登場した文字」を見つけ出します。{{ if (array.size SubtitleMetricCards) > 0 }}文字数・漢字率・記号率は{{ SeriesTitleShortQuoted | html.escape }}シリーズ内および歴代プリキュア全体での順位と偏差値を示します。同じ順位の話がほかにもあるときは「同率 N 話」と添えます。ゲージは偏差値 25〜75 の範囲で、中央の線が 50（平均）、背景の薄い棒グラフは同じ集計範囲での分布です。{{ end }}</span></span></h2>
+    {{~ if TitleCharInfoHtml != "" ~}}
     <ul class="charinfo-list">
 {{ TitleCharInfoHtml }}
     </ul>
+    {{~ end ~}}
+    {{## 文字数・漢字率・記号率の偏差値カード。部品はパート尺統計のカード（partstat-*・hensachi-*）と同じで、
+         指標ごとの 1 カードに「この話の値 / シリーズ内 / 歴代全体」をまとめる。順位は値の大きい順で、
+         同じ順位の話がほかにもあるときは話数を添える。範囲の中の値が全部同じで偏差値が求められないときは、
+         ゲージに印を出さず数字を「—」にする。色は指標ごとの submetric-*。 ##}}
+    {{~ if (array.size SubtitleMetricCards) > 0 ~}}
+    <div class="partstat-cards">
+      {{~ for m in SubtitleMetricCards ~}}
+      <div class="partstat-card">
+        {{## カードの頭（指標の名前と、この話の値）は、ほかの話が増えても変わらないこの話の情報なので、
+             毎週変わる部分の囲みからいったん出して、更新日の判定に入れる。下の順位と偏差値は囲みの中に戻す。 ##}}
+        <!--/volatile-->
+        <div class="partstat-head">
+          <span class="fmt-chip {{ m.Css }}"></span>
+          <span class="partstat-partname">{{ m.Name | html.escape }}</span>
+          {{~ if m.DetailLabel != "" ~}}
+          <span class="partstat-detail">{{ m.DetailLabel | html.escape }}</span>
+          {{~ end ~}}
+          <span class="partstat-duration">{{ m.ValueLabel | html.escape }}</span>
+        </div>
+        <!--volatile-->
+        <div class="partstat-scope">
+          <div class="partstat-scope-row">
+            <span class="partstat-scope-label">{{ SeriesScopeShortQuoted | html.escape }}内</span>
+            <span class="partstat-rank">{{ m.Series.Rank }} / {{ m.Series.Total }} 位{{ if m.Series.TieLabel != "" }}<span class="partstat-tie">{{ m.Series.TieLabel | html.escape }}</span>{{ end }}</span>
+          </div>
+          <div class="hensachi-row">
+            <span class="hensachi-label">偏差値</span>
+            <span class="hensachi-gauge">{{~ if (array.size m.Series.Hist) > 0 ~}}<span class="hensachi-hist">{{~ for h in m.Series.Hist ~}}<span class="{{ m.Css }}" style="height: {{ h }}%"></span>{{~ end ~}}</span>{{~ end ~}}<span class="hensachi-mid"></span>{{~ if m.Series.HasHensachi ~}}<span class="hensachi-marker {{ m.Css }}" style="left: {{ m.Series.GaugePct }}%"></span>{{~ end ~}}</span>
+            <span class="hensachi-value">{{ m.Series.Hensachi }}</span>
+          </div>
+        </div>
+        <div class="partstat-scope">
+          <div class="partstat-scope-row">
+            <span class="partstat-scope-label">歴代全体</span>
+            <span class="partstat-rank">{{ m.Global.Rank }} / {{ m.Global.Total }} 位{{ if m.Global.TieLabel != "" }}<span class="partstat-tie">{{ m.Global.TieLabel | html.escape }}</span>{{ end }}</span>
+          </div>
+          <div class="hensachi-row">
+            <span class="hensachi-label">偏差値</span>
+            <span class="hensachi-gauge">{{~ if (array.size m.Global.Hist) > 0 ~}}<span class="hensachi-hist">{{~ for h in m.Global.Hist ~}}<span class="{{ m.Css }}" style="height: {{ h }}%"></span>{{~ end ~}}</span>{{~ end ~}}<span class="hensachi-mid"></span>{{~ if m.Global.HasHensachi ~}}<span class="hensachi-marker {{ m.Css }}" style="left: {{ m.Global.GaugePct }}%"></span>{{~ end ~}}</span>
+            <span class="hensachi-value">{{ m.Global.Hensachi }}</span>
+          </div>
+        </div>
+      </div>
+      {{~ end ~}}
+    </div>
+    {{~ end ~}}
     {{## 参照点はパート尺統計（最新放送済話基準の BuildPointCaption）と異なり、
          サブタイトル登録済みの最終話基準（先行登録された未放送話も比較対象に入るため）。
          放送済みなら書式は BuildPointCaption と同一、参照点がまだ放送前なら「第N話(YYYY.M.D放送予定)まで」。 ##}}

@@ -102,6 +102,11 @@ public sealed class EpisodeGenerator
     private IReadOnlyDictionary<(int SeriesId, string PartType), int[]>? _seriesPartHist;
     private IReadOnlyDictionary<string, int[]>? _globalPartHist;
 
+    // ── サブタイトル分析の偏差値カード（文字数・漢字率・記号率）のキャッシュ ──
+    // 話の ID → カードの並び。母集団と数え方は歴代サブタイトル統計のページと同じで、
+    // 並列フェーズ前に EnsureSharedMastersLoadedAsync で全話ぶんを一括で求める読み取り専用キャッシュ。
+    private IReadOnlyDictionary<int, IReadOnlyList<SubtitleMetricCard>>? _subtitleMetricCards;
+
     // ── 描画ヘルパ ──
     private readonly TitleCharInfoRenderer _titleCharInfo;
     private readonly CreditTreeRenderer _creditRenderer;
@@ -241,6 +246,13 @@ public sealed class EpisodeGenerator
         {
             BuildPartLengthHistograms();
         }
+        if (_subtitleMetricCards is null)
+        {
+            // まだ出さない話（HiddenEpisodeIds）は、歴代サブタイトル統計のページと同じく母集団から除く。
+            var metricsRepo = new SubtitleStatsRepository(_factory, _ctx.HiddenEpisodeIds.ToList());
+            _subtitleMetricCards = SubtitleMetricStats.Build(
+                await metricsRepo.GetTitleMetricsByEpisodeAsync(ct).ConfigureAwait(false));
+        }
         _subtitleBuildPointCaption ??= BuildSubtitleCoverageCaption();
     }
 
@@ -315,25 +327,9 @@ public sealed class EpisodeGenerator
     /// 件数 1 以上のビンは最低 6% の高さを保証して「存在するが少ない」が見えるようにする。</summary>
     private static int[] BuildHistogramBins(List<int> seconds)
     {
-        var counts = new int[HistBinCount];
-        int n = seconds.Count;
-        if (n == 0) return counts;
-
-        double mean = seconds.Average();
-        double std = Math.Sqrt(seconds.Sum(v => (v - mean) * (v - mean)) / n);
-
-        foreach (var v in seconds)
-        {
-            // SQL 側は NULLIF(std, 0) で偏差値 NULL（≒ 全話同尺）になるが、ここでは中央ビンに積む。
-            double hensachi = std == 0 ? 50.0 : 50.0 + 10.0 * (v - mean) / std;
-            int bin = (int)Math.Floor((hensachi - 25.0) / 50.0 * HistBinCount);
-            counts[Math.Clamp(bin, 0, HistBinCount - 1)]++;
-        }
-
-        int max = counts.Max();
-        return counts
-            .Select(c => c == 0 ? 0 : Math.Max(6, (int)Math.Round(c * 100.0 / max)))
-            .ToArray();
+        // SQL 側は NULLIF(std, 0) で偏差値 NULL（≒ 全話同尺）になるが、ここでは中央ビンに積む。
+        // 計算はサブタイトル分析のゲージと共通（HensachiGauge）。
+        return HensachiGauge.Bins(seconds.Select(v => (double)v).ToList());
     }
 
     /// <summary>エピソード 1 件分の詳細ページをレンダリングしてファイルへ書き出し、URL パスを返す。
@@ -684,6 +680,10 @@ public sealed class EpisodeGenerator
             FormatTable = formatTable,
             TitleCharInfoHtml = titleCharInfoHtml,
             TitleCharInfoRevealAt = ownRevealAtIso,
+            // サブタイトル分析の節の中に出す偏差値カード。節と同じく本線の TV の話だけ（辞書に無い話は空）。
+            SubtitleMetricCards = isMainlineEpisode && _subtitleMetricCards!.TryGetValue(ep.EpisodeId, out var metricCards)
+                ? metricCards
+                : Array.Empty<SubtitleMetricCard>(),
             PartLengthStats = partLengthStatRows,
             SeriesTitleShortQuoted = seriesTitleShortQuoted,
             SeriesScopeShortQuoted = seriesScopeShortQuoted,
@@ -2071,6 +2071,11 @@ public sealed class EpisodeGenerator
         /// 解禁されるか閲覧者が先の題を見る設定にするまで節ごと隠す（subtitle-embargo.js が切り替える）。
         /// </summary>
         public string TitleCharInfoRevealAt { get; set; } = "";
+        /// <summary>
+        /// サブタイトル分析の節に出す、文字数・漢字率・記号率の偏差値カード（作品の中と歴代での順位・偏差値）。
+        /// 節の中に置くので、解禁前の話は節ごと隠れる。対象外の話は空。
+        /// </summary>
+        public IReadOnlyList<SubtitleMetricCard> SubtitleMetricCards { get; set; } = Array.Empty<SubtitleMetricCard>();
         public IReadOnlyList<PartLengthStatRow> PartLengthStats { get; set; } = Array.Empty<PartLengthStatRow>();
         /// <summary>パート尺統計表のヘッダで使う「『○○プリキュア』」（引用符込み）。 テンプレ側で 2 段ヘッダの上段ラベルとして展開する。</summary>
         public string SeriesTitleShortQuoted { get; set; } = "";
@@ -2448,11 +2453,7 @@ public sealed class EpisodeGenerator
     }
 
     /// <summary>偏差値を 25〜75 スケールのゲージ位置（0〜100%）へ変換する。範囲外はゲージ端に丸める。</summary>
-    private static string HensachiGaugePercent(double hensachi)
-    {
-        var pct = Math.Clamp((hensachi - 25.0) / 50.0 * 100.0, 0.0, 100.0);
-        return pct.ToString("0.#", CultureInfo.InvariantCulture);
-    }
+    private static string HensachiGaugePercent(double hensachi) => HensachiGauge.Percent(hensachi);
 
     /// <summary>主題歌 1 行（テーブルではなく縦リスト 1 行表現）の DTO。</summary>
     private sealed class ThemeSongRow

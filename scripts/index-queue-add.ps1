@@ -46,14 +46,24 @@ $ErrorActionPreference = 'Stop'
 # bash などから呼んだときに日本語の出力が化けないよう、出力を UTF-8 にする。
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
+# --- 一覧に持つ URL の形にそろえる（SiteBuilder の Deploy.IndexQueue.NormalizeUrl と同じそろえ方） ---
+# 日本語などは % の形にし、% の後ろの 16 進は大文字にする。デプロイが足す行は % の形なので、日本語のままの URL を
+# そのまま比べると別の行になる。URL として読めない字の並びは、そのまま返す。
+function ConvertTo-QueueUrl([string]$text) {
+    $trimmed = "$text".Trim()
+    $uri = $null
+    if (-not [Uri]::TryCreate($trimmed, [UriKind]::Absolute, [ref]$uri)) { return $trimmed }
+    return [regex]::Replace($uri.AbsoluteUri, '%[0-9a-fA-F]{2}', { param($m) $m.Value.ToUpperInvariant() })
+}
+
 # --- 渡された URL を集める（引数・ファイル・標準入力） ---
 $urls = New-Object System.Collections.Generic.List[string]
-foreach ($u in $Url) { if ("$u".Trim()) { $urls.Add("$u".Trim()) } }
-if ($File) { foreach ($line in Get-Content -LiteralPath $File -Encoding UTF8) { if ("$line".Trim()) { $urls.Add("$line".Trim()) } } }
+foreach ($u in $Url) { if ("$u".Trim()) { $urls.Add((ConvertTo-QueueUrl $u)) } }
+if ($File) { foreach ($line in Get-Content -LiteralPath $File -Encoding UTF8) { if ("$line".Trim()) { $urls.Add((ConvertTo-QueueUrl $line)) } } }
 if ($Stdin) {
-    while ($null -ne ($line = [Console]::In.ReadLine())) { if ($line.Trim()) { $urls.Add($line.Trim()) } }
+    while ($null -ne ($line = [Console]::In.ReadLine())) { if ($line.Trim()) { $urls.Add((ConvertTo-QueueUrl $line)) } }
 }
-if ($urls.Count -eq 0) { Write-Host 'Index queue      : 足す URL がありません'; exit 0 }
+# URL を渡さずに呼んだときは、何も足さずに、今の一覧の URL の形をそろえて書き直す。
 $sentAtText = (Get-Date).ToString("yyyy-MM-dd'T'HH:mm:sszzz")
 if ($SentAt) {
     $parsed = [DateTimeOffset]::MinValue
@@ -98,9 +108,19 @@ for ($i = 0; $i -lt 60 -and -not $lock; $i++) {
 if (-not $lock) { throw '一覧の鍵を取れませんでした（ほかの手順が書いている途中です）。' }
 try {
     $items = New-Object System.Collections.Generic.List[object]
+    $merged = 0
     if (Test-Path -LiteralPath $queuePath) {
         $doc = Get-Content -LiteralPath $queuePath -Raw -Encoding UTF8 | ConvertFrom-Json
-        foreach ($it in @($doc.items)) { if ($it) { $items.Add($it) } }
+        # 一覧の URL を同じ形にそろえ、そろえた結果まったく同じになった行（URL と送った日時が同じ）は 1 行にまとめる
+        # （見つけた日時の早い行を残す。送った印は消えない）。
+        $seen = @{}
+        foreach ($it in @($doc.items | Where-Object { $_ } | Sort-Object @{ Expression = { $_.foundAt } })) {
+            $it.url = ConvertTo-QueueUrl $it.url
+            $key = "$($it.url)|$($it.sentAt)"
+            if ($seen.ContainsKey($key)) { $merged++; continue }
+            $seen[$key] = $true
+            $items.Add($it)
+        }
     }
     $unsent = New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($it in $items) { if (-not $it.sentAt) { [void]$unsent.Add($it.url) } }
@@ -139,7 +159,10 @@ try {
     $temp = "$queuePath.tmp"
     [System.IO.File]::WriteAllText($temp, $json, (New-Object System.Text.UTF8Encoding($false)))
     Move-Item -LiteralPath $temp -Destination $queuePath -Force
-    if ($MarkSent) {
+    if ($merged -gt 0) { Write-Host ("Index queue      : URL の形をそろえて、同じになった {0} 行をまとめた" -f $merged) }
+    if ($urls.Count -eq 0) {
+        Write-Host ("Index queue      : 足す URL は無し。一覧の URL の形をそろえて書き直した（{0} 行・未送信 {1} 件）" -f @($unsentItems + $sentItems).Count, $unsentItems.Count)
+    } elseif ($MarkSent) {
         Write-Host ("Index queue      : {0} 件に送った印（{1}）を付けた（未送信 {2} 件）" -f $marked, $sentAtText, $unsentItems.Count)
     } else {
         Write-Host ("Index queue      : {0} 件を足した（渡した {1} 件のうち、送っていない同じ URL を除く。未送信 {2} 件）" -f $added, $urls.Count, $unsentItems.Count)

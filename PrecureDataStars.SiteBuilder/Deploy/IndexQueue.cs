@@ -152,10 +152,14 @@ public static class IndexQueue
         var file = File.Exists(queuePath)
             ? JsonSerializer.Deserialize<QueueFile>(File.ReadAllText(queuePath)) ?? new QueueFile()
             : new QueueFile();
+        // 一覧の URL は、日本語を % の形にした URL にそろえて持つ（NormalizeUrl）。そろえてから比べないと、
+        // 日本語のままの URL と % の形の URL が別の行になる。
+        foreach (var existing in file.Items) existing.Url = NormalizeUrl(existing.Url);
         var unsent = new HashSet<string>(file.Items.Where(i => string.IsNullOrEmpty(i.SentAt)).Select(i => i.Url), StringComparer.Ordinal);
         int added = 0;
         foreach (var item in additions)
         {
+            item.Url = NormalizeUrl(item.Url);
             if (!unsent.Add(item.Url)) continue;
             file.Items.Add(item);
             added++;
@@ -171,6 +175,18 @@ public static class IndexQueue
             .ToList();
         if (added > 0 || !File.Exists(queuePath)) WriteAtomic(queuePath, JsonSerializer.Serialize(file, JsonOptions));
         return added;
+    }
+
+    /// <summary>
+    /// 一覧に持つ URL の形にそろえる（<c>scripts/index-queue-add.ps1</c> と同じそろえ方）：日本語などは % の形にし、% の後ろの 16 進は大文字にする。
+    /// URL として読めない字の並びは、そのまま返す。
+    /// </summary>
+    public static string NormalizeUrl(string url)
+    {
+        var trimmed = (url ?? "").Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)) return trimmed;
+        return System.Text.RegularExpressions.Regex.Replace(uri.AbsoluteUri, "%[0-9a-f]{2}", m => m.Value.ToUpperInvariant(),
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     }
 
     /// <summary>

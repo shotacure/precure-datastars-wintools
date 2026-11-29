@@ -77,11 +77,10 @@ public sealed class SeoGenerator
         // 印は各ページを書く時に取ってあるので（PageRenderer.StableHashOf）、出力のファイルを読み返さない（取っていないページだけ読む）。
         // 差分だけを出すビルドでは、控えを進めない（次の本当のビルドで、変わったページの更新日が進むように）。
         // 「中身が変わったか」は、ほかの回のデータで毎週変わる部分（<!--volatile--> の囲み）と、CSS・JS・画像の指し先のような
-        // 見た目と速さの直しで変わる部分を伏せて比べる（StableContentHash）。
+        // 見た目と速さの直しで変わる部分、改行や字下げのような空白の並びの違いを伏せて比べる（StableContentHash）。
         (string Current, string Legacy) HashesOf(string urlPath, string file)
             => _pageRenderer.StableHashOf(urlPath)
-               ?? (StableContentHash.FromFile(file),
-                   StableContentHash.LegacyFromFile(file, StableContentHash.MayHaveMarkers(urlPath), _output.Md5Of));
+               ?? (StableContentHash.FromFile(file), StableContentHash.LegacyFromFile(file));
         // 本番の出力では、更新日が進んだページの一覧を本番に上げて IndexNow へ送り終えるまで足していく（ドライランだけの回の分も送るため）。
         var lastmod = manifest.Resolve(pages, buildTimeIso, HashesOf, StableContentHash.Version,
             save: !_config.DiffOnly, accumulateChanged: _config.IsProductionMode);

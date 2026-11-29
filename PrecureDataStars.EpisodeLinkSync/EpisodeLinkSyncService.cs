@@ -14,7 +14,7 @@ namespace PrecureDataStars.EpisodeLinkSync;
 ///     いちばん近い回の URL の話数の部分（<c>/{話数}/</c>）を差し替えて組み、ページが 200 で返り本文にその回の「第N話」があれば書く。
 ///     まだ無い回のページは東映アニメーションのトップへ転送されるので、転送は「まだ」とみなす。</item>
 ///   <item>予告（<c>youtube_trailer_url</c>）：プリキュア公式 YouTube チャンネルの新着（Data API で読むアップロードの再生リストの先頭）から、題が
-///     「{作品名}　第N話 予告「{サブタイトル}」」のものを拾う。予告の題のサブタイトルが DB の <c>title_text</c> と違うときは書かずに知らせる。
+///     「{作品名}　第N話 予告「{サブタイトル}」」のものを拾う。予告の題のサブタイトルが DB の <c>title_text</c> と違うときも、公式の予告を正として書き、DB のサブタイトルを確かめるよう知らせる。
 ///     その回が DB に無いときは、1 回だけ見て回るときは回を作らずに知らせる（休止の週があり、放送日を機械では決められないため）。</item>
 ///   <item>主題歌（<c>episode_theme_songs</c>）：放送済みで紐付けが 1 行も無い回に、前の回の OP・ED を写す（挿入歌は写さない。
 ///     前の回が本放送限定の曲を持たず OP・ED が 1 つずつのときだけ。<see cref="TryCopyThemeSongsAsync"/>）。</item>
@@ -392,7 +392,7 @@ public sealed class EpisodeLinkSyncService
     }
 
     /// <summary>
-    /// 予告を書く。もう入っている・書いた・知らせた（DB に回が無い・サブタイトルが違う）ときは true（それ以上待たなくてよい）。
+    /// 予告を書く。もう入っている・書いた・知らせた（DB に回が無い）ときは true（それ以上待たなくてよい）。サブタイトルが違うときも書いて知らせる。
     /// <paramref name="fillFrom"/> を渡したとき（日曜の見続ける回）は、DB に無い回を予告の題から仮で作り、空のサブタイトルを仮で入れる。
     /// </summary>
     private async Task<bool> ApplyTrailerAsync(Trailer t, FeedVideo video, CancellationToken ct, Snapshot? fillFrom = null)
@@ -420,9 +420,10 @@ public sealed class EpisodeLinkSyncService
         }
         else if (Normalize(ep.TitleText) != Normalize(t.Subtitle))
         {
+            // 作品と話数の合う公式の予告を正とし、予告は入れる。食い違うのは DB のサブタイトル（画面から読んだもの）の側なので、確かめるよう知らせる。
+            // サブタイトルは書き換えない（予告の題には振り仮名と改行が無いため）。
             Notice($"trailer-mismatch:{ep.EpisodeId}",
-                $"{what}のサブタイトルが DB と違うので入れていません。予告「{t.Subtitle}」・DB「{ep.TitleText}」 {video.WatchUrl}");
-            return true;
+                $"{what}を入れました。DB のサブタイトルが公式の予告の題と違います。DB のサブタイトルを確かめてください。予告「{t.Subtitle}」・DB「{ep.TitleText}」 {video.WatchUrl}");
         }
         await WriteAsync(ep, EpisodeLinkColumn.YoutubeTrailer, video.WatchUrl, what, ct).ConfigureAwait(false);
         return true;

@@ -16,7 +16,8 @@ namespace PrecureDataStars.SiteBuilder.Utilities;
 ///     CSS の区画分けや画像の写しのように、データが変わらない直しで全ページの更新日が進むと、検索エンジンが更新日を信じなくなるため。</description></item>
 ///   <item><description>表現の形式：タグの組み方・class・style・ページ内の CSS と動きのスクリプト・コメント・空白の並び
 ///     （改行の種類・字下げ・空行）。更新日は情報が変わったときだけ進める。印を取るのは、本文の字、情報を運ぶ属性の値
-///     （リンク先・meta の中身・画像の代わりの文など）、構造化データだけ。項目を足したときは字が増えるので進む。</description></item>
+///     （リンク先・meta の中身・画像の代わりの文など）、構造化データだけ。項目を足したときは字が増えるので進む。
+///     head の link は、正規の URL（canonical）と別の形の同じページ（alternate）だけを情報に数える（アイコンなどは数えない）。</description></item>
 /// </list>
 /// 印はページを書くときに手元の HTML から取る（<see cref="FromHtml"/>）。判定のしかたを変えたら <see cref="Version"/> を上げる
 /// （控えの版が違う初回は、前の版のしかたの印 <see cref="LegacyFromHtml"/> で前回と比べ、印だけを今の版に取り直す）。
@@ -24,7 +25,7 @@ namespace PrecureDataStars.SiteBuilder.Utilities;
 public static class StableContentHash
 {
     /// <summary>判定のしかたの版。伏せる部分を変えたら 1 つ上げる（サイトマップの控えに残し、版の違う初回は前の版の印で比べる）。</summary>
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>毎週変わる部分の囲みの始まり。</summary>
     public const string OpenMarker = "<!--volatile-->";
@@ -77,6 +78,13 @@ public static class StableContentHash
         @"(?<=\s)(?:href|content|alt|title|datetime|src|name|property|hreflang|aria-label)=""[^""]*""",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    /// <summary>
+    /// 情報を運ぶ head の link（版 4 から、これだけを情報に数える）：正規の URL（canonical）と、別の形の同じページ（alternate）。
+    /// アイコン・マニフェストなどのほかの link は、指し先が変わってもページの情報は変わらない。
+    /// </summary>
+    private static readonly Regex InfoLinkRelRegex = new(
+        @"\brel=""(?:canonical|alternate)""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     /// <summary>空白の並び（改行の種類・字下げ・空行）。</summary>
     private static readonly Regex WhitespaceRunRegex = new(@"\s+", RegexOptions.Compiled);
 
@@ -91,21 +99,26 @@ public static class StableContentHash
     /// 大文字の 16 進）を求める。
     /// </summary>
     public static string FromHtml(string html)
-        => Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(InformationOf(html))));
+        => Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(InformationOf(html, countEveryLink: false))));
 
     /// <summary>
     /// ページの HTML から、情報だけを取り出す：本文の字、情報を運ぶ属性の値、構造化データ。
     /// 項目が増えた・字が変わった・リンク先が変わった、は違いとして残り、改行や字下げ・class・タグの組み方の違いは残らない。
     /// </summary>
-    internal static string InformationOf(string html)
+    /// <param name="countEveryLink">
+    /// head の link をどれも情報に数えるか（版 3 のしかた）。false なら canonical と alternate だけを数える（今の版）。
+    /// </param>
+    private static string InformationOf(string html, bool countEveryLink)
     {
         var s = MaskPresentation(MaskVolatile(html));
         s = StyleBlockRegex.Replace(s, " ");
         s = CodeScriptRegex.Replace(s, " ");
         s = CommentRegex.Replace(s, " ");
         // タグは、情報を運ぶ属性だけを残して外す（属性が無ければ空白 1 つ）。
-        s = TagRegex.Replace(s, static m =>
+        s = TagRegex.Replace(s, m =>
         {
+            if (!countEveryLink && m.Value.StartsWith("<link", StringComparison.OrdinalIgnoreCase) && !InfoLinkRelRegex.IsMatch(m.Value))
+                return " ";
             var attrs = InfoAttributeRegex.Matches(m.Value);
             if (attrs.Count == 0) return " ";
             var sb = new StringBuilder(" ");
@@ -116,11 +129,11 @@ public static class StableContentHash
     }
 
     /// <summary>
-    /// 前の版（版 2）のしかたの印：毎週変わる部分と、見た目と速さの直しで変わる部分を伏せた中身の MD5（大文字の 16 進。空白の並びは
-    /// そのまま）。控えの版が違う初回に、前回の印と比べるのに使う。
+    /// 前の版（版 3）のしかたの印：今の版と同じ情報の取り出し方で、head の link をどれも情報に数えたもの（大文字の 16 進）。
+    /// 控えの版が違う初回に、前回の印と比べるのに使う。
     /// </summary>
     public static string LegacyFromHtml(string html)
-        => Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(MaskPresentation(MaskVolatile(html)))));
+        => Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(InformationOf(html, countEveryLink: true))));
 
     /// <summary>見た目と速さの直しで変わる部分を伏せる。</summary>
     private static string MaskPresentation(string html)

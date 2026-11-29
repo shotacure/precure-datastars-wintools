@@ -151,8 +151,13 @@ try {
     #   1. サイトの中身に効く所に、コミットしていない変更（変更・追加・削除。git が無視するファイルは除く）が無いか。
     #      試験のために書き換えたファイルや、書きかけの直しを本番に出さないため。サイトの中身に効く所は、デプロイでビルドする道具
     #      （deploy-tools.slnf）と、その参照をたどった部品のプロジェクトのフォルダ、ビルドの設定（Directory.Build.props・Directory.Packages.props）。
-    #      README・CHANGELOG・道具のスクリプトなど、サイトに出ない所の書きかけでは止めない。コラムの原稿の content のリポジトリも見ない
-    #      （下書きのコラムが未コミットのまま置いてあるのは普通で、下書きは本番に出ない）。
+    #      README・CHANGELOG・道具のスクリプトなど、サイトに出ない所の書きかけでは止めない。
+    #   3. コラムの原稿（content のリポジトリの articles/）のうち、本番に出るコラムに、コミットしていない変更が無いか。
+    #      本番のビルドは content の作業フォルダの原稿をそのまま読むので、公開済みのコラムの書きかけも本番に出る
+    #      （11-29 に、取りやめた書き足しが未コミットのまま残っていて本番に出た）。本番に出るコラムは、下書きの印（draft: true）が無く、
+    #      公開日時（date）を過ぎた原稿（SiteBuilder の ArticlesGenerator と同じ条件）。コミット済みの版か作業フォルダの版のどちらかが
+    #      これに当たる原稿と、その画像のフォルダ（articles/{slug}/）の変更で止める。下書きのコラムが未コミットのまま置いてあるのは
+    #      普通で、下書きは本番に出ないので止めない。
     #   2. SiteBuilder の bin のテンプレート（Templates）と静的ファイル（wwwroot）が、元のファイルとバイト単位で同じか。
     #      ビルドはファイルの更新時刻で写すかを決めるので、元のファイルを古い更新時刻のまま戻すと、bin に書き換えたほうが残る
     #      （11-26 に、試験で about のテンプレートに足した 1 語が bin に残り、本番に出た）。bin にだけあるファイルも止める
@@ -210,6 +215,49 @@ try {
         if ($mismatched.Count -gt 0) {
             $releaseProblems += "bin の $folder が元のファイルと $($mismatched.Count) 件違います: " + (($mismatched | Select-Object -First 5) -join ' / ')
         }
+    }
+    # コラムの原稿：本番に出るコラムの、コミットしていない変更。
+    # 原稿の頭（--- で囲んだ front-matter）から、本番に出るか（下書きでなく、公開日時を過ぎているか）を読む。
+    $isPublishedArticle = {
+        param([string] $text)
+        if ([string]::IsNullOrEmpty($text)) { return $false }
+        $front = [regex]::Match($text, '(?s)\A﻿?---\r?\n(.*?)\r?\n---')
+        if (-not $front.Success) { return $false }
+        $meta = $front.Groups[1].Value
+        if ($meta -match '(?im)^draft:\s*["'']?true["'']?\s*$') { return $false }
+        $dateLine = [regex]::Match($meta, '(?im)^date:\s*["'']?(.*?)["'']?\s*$')
+        $publishAt = [DateTimeOffset]::MinValue
+        if ($dateLine.Success -and $dateLine.Groups[1].Value) {
+            # 読めない日時は「日時なし」と同じ扱い（SiteBuilder は日時なしの原稿を出す）。
+            [void][DateTimeOffset]::TryParse($dateLine.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeLocal, [ref]$publishAt)
+        }
+        return ($publishAt -le [DateTimeOffset]::Now)
+    }
+    $articleProblems = @()
+    if (Test-Path -LiteralPath (Join-Path $contentRepo 'articles')) {
+        $articleLines = @(& git -C $contentRepo -c core.quotepath=false status --porcelain --untracked-files=all -- articles)
+        if ($LASTEXITCODE -ne 0) { $releaseProblems += "コラムの原稿（content）の git status を読めませんでした" }
+        else {
+            $publishedBySlug = @{}
+            foreach ($line in $articleLines) {
+                $path = $line.Substring(3); if ($path.Contains(' -> ')) { $path = $path.Split(' -> ')[-1] }
+                $path = $path.Trim('"')
+                # articles/{slug}.md か、articles/{slug}/…（画像のフォルダ）。
+                $rest = $path.Substring('articles/'.Length)
+                $slug = if ($rest.Contains('/')) { $rest.Split('/')[0] } else { [System.IO.Path]::GetFileNameWithoutExtension($rest) }
+                if (-not $publishedBySlug.ContainsKey($slug)) {
+                    $manuscript = "articles/$slug.md"
+                    $working = Join-Path $contentRepo $manuscript
+                    $workingText = if (Test-Path -LiteralPath $working) { Get-Content -LiteralPath $working -Raw -Encoding UTF8 } else { '' }
+                    $committedText = (& git -C $contentRepo show "HEAD:$manuscript" 2>$null) -join "`n"
+                    $publishedBySlug[$slug] = (& $isPublishedArticle $workingText) -or (& $isPublishedArticle $committedText)
+                }
+                if ($publishedBySlug[$slug]) { $articleProblems += $line.Trim() }
+            }
+        }
+    }
+    if ($articleProblems.Count -gt 0) {
+        $releaseProblems += "本番に出るコラムの原稿（content の articles/）に、コミットしていない変更が $($articleProblems.Count) 件あります: " + (($articleProblems | Select-Object -First 5) -join ' / ')
     }
     if ($releaseProblems.Count -gt 0) {
         $releaseProblems | ForEach-Object { Write-Host "  !!! $_" -ForegroundColor Red; Write-DeployLog "  出す中身の点検：$_" }

@@ -19,7 +19,10 @@
     {{ BodyHtml }}
   </div>
   {{## 本文のすぐ後に、ほかのコラムとコラムの一覧への案内を置く（長い脚注の下まで読まなくても次へ進めるように）。 ##}}
+  {{## 「ほかのコラム」と下の「前後の記事」は、ほかのコラムを出すたびに中身が変わる案内なので、このコラムの中身の印
+       （更新日の判定と IndexNow の「このページは変わったか」）からは伏せる（sibling-nav の囲み。StableContentHash）。 ##}}
   {{~ if (array.size MoreArticles) > 0 ~}}
+  <!--sibling-nav-->
   <aside class="article-more" aria-label="ほかのコラム">
     <h2 class="article-more-heading">ほかのコラム</h2>
     <ul class="article-more-list">
@@ -36,6 +39,7 @@
     </ul>
     <p class="article-more-all"><a href="/articles/">コラムの一覧 →</a></p>
   </aside>
+  <!--/sibling-nav-->
   {{~ end ~}}
   {{~ if FootnotesHtml != "" ~}}
   {{## 脚注は本文と同じ組み（.article-body の脚注の体裁）で、案内の後に続ける。 ##}}
@@ -45,6 +49,7 @@
   {{~ end ~}}
   {{## 前後の記事。前後話カードと同じ形で、左が古い記事、右が新しい記事（precure.news の記事ページと同じ）。
        無い側（最初／最新の記事）は文言を置かず枠だけ薄く出す。 ##}}
+  <!--sibling-nav-->
   <nav class="ep-prev-next-cards ep-prev-next-cards-bottom" aria-label="前後の記事">
     {{~ if Prev ~}}
     <a class="ep-prev-next-card ep-prev-next-card-prev" href="{{ Prev.Url }}" rel="prev">
@@ -69,6 +74,7 @@
     </span>
     {{~ end ~}}
   </nav>
+  <!--/sibling-nav-->
 </article>
 {{~ if HasTweet ~}}
 {{## 本文に X の埋め込み（blockquote.twitter-tweet）がある記事だけ、X の読み込みスクリプトを置く。 ##}}

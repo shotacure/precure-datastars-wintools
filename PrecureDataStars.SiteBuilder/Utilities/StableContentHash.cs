@@ -18,6 +18,9 @@ namespace PrecureDataStars.SiteBuilder.Utilities;
 ///     （改行の種類・字下げ・空行）。更新日は情報が変わったときだけ進める。印を取るのは、本文の字、情報を運ぶ属性の値
 ///     （リンク先・meta の中身・画像の代わりの文など）、構造化データだけ。項目を足したときは字が増えるので進む。
 ///     head の link は、正規の URL（canonical）と別の形の同じページ（alternate）だけを情報に数える（アイコンなどは数えない）。</description></item>
+///   <item><description>並びのページが増えるたびに変わる案内：<c>&lt;!--sibling-nav--&gt;</c> 〜 <c>&lt;!--/sibling-nav--&gt;</c> の囲み
+///     （コラムの「ほかのコラム」と「前後の記事」）。新しいコラムを出しただけで、全コラムが変わったページにならないようにする。
+///     コラムのサイトマップの更新日そのものは、原稿の前置きの日時で決める（<c>PageRenderer.DeclareLastmod</c>）。</description></item>
 /// </list>
 /// 印はページを書くときに手元の HTML から取る（<see cref="FromHtml"/>）。判定のしかたを変えたら <see cref="Version"/> を上げる
 /// （控えの版が違う初回は、前の版のしかたの印 <see cref="LegacyFromHtml"/> で前回と比べ、印だけを今の版に取り直す）。
@@ -25,7 +28,7 @@ namespace PrecureDataStars.SiteBuilder.Utilities;
 public static class StableContentHash
 {
     /// <summary>判定のしかたの版。伏せる部分を変えたら 1 つ上げる（サイトマップの控えに残し、版の違う初回は前の版の印で比べる）。</summary>
-    public const int Version = 4;
+    public const int Version = 5;
 
     /// <summary>毎週変わる部分の囲みの始まり。</summary>
     public const string OpenMarker = "<!--volatile-->";
@@ -35,6 +38,18 @@ public static class StableContentHash
 
     private static readonly Regex VolatileRegex = new(
         Regex.Escape(OpenMarker) + ".*?" + Regex.Escape(CloseMarker), RegexOptions.Singleline | RegexOptions.Compiled);
+
+    /// <summary>
+    /// 並びのページ（ほかのコラムなど）が増えるたびに中身が変わる案内の囲みの始まり（版 5 から伏せる）。
+    /// コラムの「ほかのコラム」と「前後の記事」。新しいコラムを出しただけで、全コラムが「変わったページ」になるのを防ぐ。
+    /// </summary>
+    public const string SiblingNavOpenMarker = "<!--sibling-nav-->";
+
+    /// <summary>並びのページが増えるたびに中身が変わる案内の囲みの終わり。</summary>
+    public const string SiblingNavCloseMarker = "<!--/sibling-nav-->";
+
+    private static readonly Regex SiblingNavRegex = new(
+        Regex.Escape(SiblingNavOpenMarker) + ".*?" + Regex.Escape(SiblingNavCloseMarker), RegexOptions.Singleline | RegexOptions.Compiled);
 
     /// <summary>
     /// 見た目と速さの直しで変わる部分（版 2 から伏せる）。上から順に当てる。
@@ -99,25 +114,27 @@ public static class StableContentHash
     /// 大文字の 16 進）を求める。
     /// </summary>
     public static string FromHtml(string html)
-        => Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(InformationOf(html, countEveryLink: false))));
+        => Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(InformationOf(html, maskSiblingNav: true))));
 
     /// <summary>
     /// ページの HTML から、情報だけを取り出す：本文の字、情報を運ぶ属性の値、構造化データ。
     /// 項目が増えた・字が変わった・リンク先が変わった、は違いとして残り、改行や字下げ・class・タグの組み方の違いは残らない。
     /// </summary>
-    /// <param name="countEveryLink">
-    /// head の link をどれも情報に数えるか（版 3 のしかた）。false なら canonical と alternate だけを数える（今の版）。
+    /// <param name="maskSiblingNav">
+    /// 並びのページが増えるたびに変わる案内（sibling-nav の囲み）を伏せるか。false なら伏せない（版 4 のしかた）。
     /// </param>
-    private static string InformationOf(string html, bool countEveryLink)
+    private static string InformationOf(string html, bool maskSiblingNav)
     {
         var s = MaskPresentation(MaskVolatile(html));
+        if (maskSiblingNav && s.Contains(SiblingNavOpenMarker, StringComparison.Ordinal))
+            s = SiblingNavRegex.Replace(s, " ");
         s = StyleBlockRegex.Replace(s, " ");
         s = CodeScriptRegex.Replace(s, " ");
         s = CommentRegex.Replace(s, " ");
         // タグは、情報を運ぶ属性だけを残して外す（属性が無ければ空白 1 つ）。
         s = TagRegex.Replace(s, m =>
         {
-            if (!countEveryLink && m.Value.StartsWith("<link", StringComparison.OrdinalIgnoreCase) && !InfoLinkRelRegex.IsMatch(m.Value))
+            if (m.Value.StartsWith("<link", StringComparison.OrdinalIgnoreCase) && !InfoLinkRelRegex.IsMatch(m.Value))
                 return " ";
             var attrs = InfoAttributeRegex.Matches(m.Value);
             if (attrs.Count == 0) return " ";
@@ -129,11 +146,11 @@ public static class StableContentHash
     }
 
     /// <summary>
-    /// 前の版（版 3）のしかたの印：今の版と同じ情報の取り出し方で、head の link をどれも情報に数えたもの（大文字の 16 進）。
-    /// 控えの版が違う初回に、前回の印と比べるのに使う。
+    /// 前の版（版 4）のしかたの印：今の版と同じ情報の取り出し方で、並びのページが増えるたびに変わる案内（sibling-nav の囲み）を
+    /// 伏せないもの（大文字の 16 進）。控えの版が違う初回に、前回の印と比べるのに使う。
     /// </summary>
     public static string LegacyFromHtml(string html)
-        => Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(InformationOf(html, countEveryLink: true))));
+        => Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(InformationOf(html, maskSiblingNav: false))));
 
     /// <summary>見た目と速さの直しで変わる部分を伏せる。</summary>
     private static string MaskPresentation(string html)

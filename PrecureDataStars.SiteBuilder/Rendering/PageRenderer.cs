@@ -492,6 +492,20 @@ public sealed class PageRenderer
         => _stableHashes.TryGetValue(urlPath, out var hashes) ? hashes : null;
 
     /// <summary>
+    /// ページ（URL パス）→ サイトマップの更新日として、そのまま使う日時（ISO 8601・UTC）。原稿が更新日を自分で持つページ
+    /// （コラム。前置きの updated、無ければ date）だけが入れる。入っているページは、中身の印の変化で更新日を決めない。
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _declaredLastmods = new(StringComparer.Ordinal);
+
+    /// <summary>ページのサイトマップの更新日を、原稿の持つ日時で決める（<see cref="DeclaredLastmodOf"/>）。</summary>
+    public void DeclareLastmod(string urlPath, DateTimeOffset at)
+        => _declaredLastmods[urlPath] = at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>原稿の持つ日時で決めたサイトマップの更新日。決めていないページは null（中身の印の変化で決める）。</summary>
+    public string? DeclaredLastmodOf(string urlPath)
+        => _declaredLastmods.TryGetValue(urlPath, out var iso) ? iso : null;
+
+    /// <summary>
     /// ページに添えるファイル（コラムの図など）を、ページと同じディレクトリへ写す。<paramref name="pageUrlPath"/> はページの URL
     /// （<c>/articles/x/</c>）、<paramref name="relativePath"/> はページからの相対パス。大きさと更新時刻が同じなら写さない。
     /// ピンポイントビルドでそのページが対象外なら写さない。

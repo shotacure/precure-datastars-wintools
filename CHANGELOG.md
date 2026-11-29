@@ -4,6 +4,7 @@
 
 ### 開発中（次回リリース）
 
+- **サイト：コラムのサイトマップの更新日を、原稿の前置きの日時（`updated`、無ければ `date`）で決めるようにした**（`PageRenderer.DeclareLastmod`〔新規〕・`ArticlesGenerator`・`SeoGenerator`・`article-detail.sbn`・`StableContentHash` の版 5）：今までは新しいコラムを出すたびに各コラムの「ほかのコラム」の一覧が変わり、全コラムの更新日が一緒に進んでいた。「ほかのコラム」と「前後の記事」は中身の印から伏せ、新しいコラムを出しただけでは変わったページに数えない。コラムの一覧の更新日は、コラムが増えると進む。
 - **サイト：コラムの本文のリンクを別のタブで開くようにした**（`ArticlesGenerator.OpenLinksInNewTab`）：外のサイトへのリンクにも、サイトの中へのリンクにも `target="_blank" rel="noopener"` を付ける。原稿は書き換えず、組んだ後の HTML に付ける。脚注の参照と戻り・写真の拡大のリンクは今のまま。
 - **サイト：iPhone のホーム画面のアイコンを置いた**（`wwwroot/apple-touch-icon.png`・`apple-touch-icon-precomposed.png`）：サイトのアイコン（星とハート）の 180×180 の画像。iPhone は決まった名前のファイルを取りに来るので、ページの HTML は変えていない。
 - **サイト：サイトマップの更新日の判定で、head の link は正規の URL と別の形の同じページだけを情報に数えるようにした**（`StableContentHash` の版 4）：アイコンなどの link の指し先が変わっても、更新日は進まない。

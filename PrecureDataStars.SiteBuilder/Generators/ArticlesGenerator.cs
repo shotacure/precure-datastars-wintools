@@ -111,6 +111,11 @@ public sealed class ArticlesGenerator
                 // 記事であることを示す構造化データ。画像（OGP カード）は PageRenderer が描いた後に足す。
                 JsonLdWithOgImage = BuildArticleJsonLd(a),
             };
+            // サイトマップの更新日は、原稿の前置きの日時で決める：最終更新日（updated）があればその日の 8:30、無ければ公開日時（date）。
+            // 一覧の並びに使う日時（LastActiveAt。日本時間）と同じ。ほかのコラムを出しても、このコラムの更新日は進まない。
+            // 日時の無い原稿は決めない（中身の印の変化で決まる）。
+            if (a.LastActiveAt != DateTime.MinValue)
+                _page.DeclareLastmod($"/articles/{a.Slug}/", new DateTimeOffset(DateTime.SpecifyKind(a.LastActiveAt, DateTimeKind.Local)));
             _page.RenderAndWrite($"/articles/{a.Slug}/", "articles", "article-detail.sbn", content, layout);
             CopyAssets(a);
         }

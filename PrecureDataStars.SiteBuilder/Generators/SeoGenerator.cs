@@ -112,8 +112,10 @@ public sealed class SeoGenerator
             writer.WriteElementString("loc", _config.BaseUrl + page.UrlPath);
             // lastmod は ISO-8601（W3C Datetime）形式。秒単位までで十分。マニフェスト解決値を使う
             // （万一マップに無ければ当該ビルド時刻でフォールバック）。
+            // 原稿が更新日を自分で持つページ（コラム）は、その日時をそのまま使う（PageRenderer.DeclaredLastmodOf）。
             writer.WriteElementString("lastmod",
-                lastmod.LastmodByUrl.TryGetValue(page.UrlPath, out var lm) ? lm : buildTimeIso);
+                _pageRenderer.DeclaredLastmodOf(page.UrlPath)
+                ?? (lastmod.LastmodByUrl.TryGetValue(page.UrlPath, out var lm) ? lm : buildTimeIso));
             writer.WriteElementString("changefreq", DeriveChangeFreq(page.Section));
             writer.WriteElementString("priority", DerivePriority(page.UrlPath, page.Section).ToString("F1"));
             writer.WriteEndElement(); // </url>

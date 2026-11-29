@@ -1517,6 +1517,22 @@ a.series-card-children-title:hover {
   font-variant-numeric: tabular-nums;
   font-size: 0.9em;
 }
+/* サブタイトル分析のカード（文字数・漢字率・記号率）。カードの作りはパート尺統計と同じで、
+   値の内訳（「漢字 3 / 全 14 字」）と、同じ順位の話数の書き添え（「同率 3 話」）を足す。 */
+.charinfo-list + .partstat-cards { margin-top: 16px; }
+.partstat-detail {
+  font-size: 0.75em;
+  color: var(--muted);
+}
+.partstat-tie {
+  margin-left: 6px;
+  font-size: 0.85em;
+  color: var(--muted);
+}
+/* 指標ごとの色（カードの印・ゲージの印・分布の棒）。 */
+.submetric-len    { background: #f6b3cf; }
+.submetric-kanji  { background: #f8cb96; }
+.submetric-symbol { background: #cfe6a3; }
 /* 偏差値ゲージ。25〜75 を全幅に割り当て、中央線が 50（平均）。マーカー位置はテンプレが
    style="left: N%" で指定する。背景には同スケールの母集団ヒストグラム（hensachi-hist）を薄敷きし、
    下端の基線（border-bottom）上にマーカーが乗る「分布プロット」構成。 */

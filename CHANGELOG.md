@@ -4,6 +4,8 @@
 
 ### 開発中（次回リリース）
 
+- **サイト：各話のページの「サブタイトル分析」に、文字数・漢字率・記号率の偏差値カードを足した**（`SubtitleMetricStats`〔新規〕・`HensachiGauge`〔新規〕・`SubtitleStatsRepository.GetTitleMetricsByEpisodeAsync`〔新規〕・`EpisodeGenerator`・`episode-detail.sbn`・`site.css`）：パート尺統計と同じカードとゲージで、シリーズ内と歴代全体の順位と偏差値を出す。母集団と数え方は歴代サブタイトル統計のページと同じ。同じ順位の話がほかにもあるときは「同率 N 話」と添える。偏差値のゲージの計算はパート尺統計と共通の部品にまとめた。
+
 - **ツール：次の回の予告の動画を、題のサブタイトルが DB と違っても入れるようにした**（`EpisodeLinkSyncService.ApplyTrailerAsync`）：作品と話数の合う公式の予告を正とし、予告の URL を入れたうえで、DB のサブタイトルが予告の題と違うことを知らせる。サブタイトルは書き換えない。
 - **ツール：発売後の配信音源（YouTube アートトラック）を探して書く `PrecureDataStars.ArtTrackDetect` を足した**（`ArtTrackDetect`〔新規〕・`ArtTrackDetectService`〔新規〕・`YouTubeDataApiClient.SearchVideoIdsAsync`〔新規〕・`ProductsRepository`・`TracksRepository`・`scripts/scheduled-art-track-detect.ps1`〔新規〕・`scripts/register-art-track-detect-task.ps1`〔新規〕・マイグレーション `v1.22.1_add_art_track_detect.sql`）：発売から 21〜90 日の商品（CD 以外のディスクを含む商品・名前に「限定」を含む商品・種別「ライブ特典スペシャルCD」「ラジオ」「ライブアルバム」「CDえほん」「ボーカルベストBOX」「コレクション」の商品・名前に「特典」を含む商品は除く）を Data API の動画の検索で探し、全トラックがアルバム名・題・長さ・Released on でそろって合った商品だけ書く。合わなければ書かずに `AMBIGUOUS` にして知らせる。毎日 5:40 に動かし、書いた商品と曲のページを検索エンジンへの送信の順番待ちに足す。
 - **ツール・DB：配信音源の動画の公開時刻（`tracks.youtube_published_at`）を持つようにした**（`ArtTrackImportService`・`ArtTrackRefreshService`・`YouTubeDataApiClient`）：商品エディタの取り込みと定期の再確認でも、同じ `videos.list` の応答から取って書く。配信が始まった日として使う。

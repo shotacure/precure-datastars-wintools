@@ -564,6 +564,41 @@ public sealed class SubtitleStatsRepository : RepositoryBase
         return await QueryTvEpisodesAsync<SeriesTitleLengthRow>(sql, ct: ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// TV シリーズの各話のサブタイトルの文字数・漢字の数・記号の数を、話ごとに 1 行で返す。
+    /// 数え方は順位のページの集計と同じ式：文字数は空白を除いた字数（<see cref="GetTitleLengthRankingAsync"/>）、
+    /// 漢字は漢字と「々」（<see cref="GetKanjiRateEpisodeAsync"/>）、記号は文字種別カウンタの
+    /// 記号・句読点・絵文字・その他の合計（<see cref="GetSymbolRateEpisodeAsync"/>）。
+    /// サブタイトル未確定の話と、空白を除くと 0 字の話は返さない。
+    /// 各話のページの順位・偏差値・分布は、呼び出し側がこの行から求める。
+    /// </summary>
+    public async Task<IReadOnlyList<EpisodeTitleMetricsRow>> GetTitleMetricsByEpisodeAsync(CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT EpisodeId, SeriesId, Len, KanjiCount, SymbolCount
+            FROM (
+              SELECT
+                e.episode_id AS EpisodeId,
+                e.series_id  AS SeriesId,
+                CHAR_LENGTH(REPLACE(REPLACE(e.title_text, ' ', ''), '　', '')) AS Len,
+                CHAR_LENGTH(REGEXP_REPLACE(e.title_text,'[^\\p{Han}々]','')) AS KanjiCount,
+                (
+                  COALESCE(CAST(JSON_EXTRACT(e.title_char_stats, '$.categories.Symbols') AS UNSIGNED), 0)
+                + COALESCE(CAST(JSON_EXTRACT(e.title_char_stats, '$.categories.Punct')   AS UNSIGNED), 0)
+                + COALESCE(CAST(JSON_EXTRACT(e.title_char_stats, '$.categories.Emoji')   AS UNSIGNED), 0)
+                + COALESCE(CAST(JSON_EXTRACT(e.title_char_stats, '$.categories.Other')   AS UNSIGNED), 0)
+                ) AS SymbolCount
+              FROM episodes e
+              WHERE e.is_deleted = 0 AND e.series_id IN (SELECT series_id FROM series WHERE kind_code = 'TV')
+                AND e.title_text IS NOT NULL
+            ) t
+            WHERE Len > 0
+            ORDER BY EpisodeId;
+            """;
+
+        return await QueryTvEpisodesAsync<EpisodeTitleMetricsRow>(sql, ct: ct).ConfigureAwait(false);
+    }
+
     /// <summary>サブタイトル漢字率ランキング（既存 GetKanjiRatioRankingAsync）の昇降切替版。</summary>
     /// <param name="ascending">true で低い順、false で高い順。</param>
     public async Task<IReadOnlyList<EpisodeRatioRow>> GetKanjiRateEpisodeAsync(bool ascending, int limit, CancellationToken ct = default)
@@ -827,6 +862,19 @@ public sealed class SubtitleStatsRepository : RepositoryBase
         public int SeriesId { get; set; }
         /// <summary>空白を除いた文字数。</summary>
         public int Len { get; set; }
+    }
+
+    /// <summary>1 話ぶんのサブタイトルの文字数・漢字の数・記号の数（各話のページの順位・偏差値を求める材料）。</summary>
+    public sealed class EpisodeTitleMetricsRow
+    {
+        public int EpisodeId { get; set; }
+        public int SeriesId { get; set; }
+        /// <summary>空白を除いた文字数（1 以上）。</summary>
+        public int Len { get; set; }
+        /// <summary>漢字と「々」の数。</summary>
+        public int KanjiCount { get; set; }
+        /// <summary>記号・句読点・絵文字・その他の字の数。</summary>
+        public int SymbolCount { get; set; }
     }
 
     /// <summary>シリーズ単位の比率ランキング 1 行（漢字率・記号率など）。</summary>

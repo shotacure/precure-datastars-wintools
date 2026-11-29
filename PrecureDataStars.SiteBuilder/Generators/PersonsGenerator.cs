@@ -116,6 +116,9 @@ public sealed class PersonsGenerator
     /// <summary>character_id → キャラクターの種別（PRECURE・ALLY など）。説明文で、プリキュアの役・妖精の役を重い仕事として前に出すのに使う。</summary>
     private Dictionary<int, string>? _characterKindById;
 
+    /// <summary>作品の slug → series_id。声の出演の行（slug を持つ）が映画の作品かを見分けるのに使う。</summary>
+    private Dictionary<string, int>? _seriesIdBySlug;
+
     private readonly IConnectionFactory _factory;
 
     /// <summary>person_id → 「代表作（プリキュアを除く）」の表示行（並び順どおり）。<c>GenerateAsync</c> で並列レンダリングの前に 1 度だけ詰める。</summary>
@@ -177,6 +180,7 @@ public sealed class PersonsGenerator
             }
             _precureTransformNameByCharacter = transformNames;
         }
+        _seriesIdBySlug ??= _ctx.Series.GroupBy(x => x.Slug, StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.First().SeriesId, StringComparer.Ordinal);
         _characterKindById ??= (await new CharactersRepository(_factory).GetAllAsync(includeDeleted: false, ct).ConfigureAwait(false))
             .ToDictionary(c => c.CharacterId, c => c.CharacterKind ?? "");
 
@@ -723,8 +727,8 @@ public sealed class PersonsGenerator
         var topVoice = TopVoiceRole(allPersonInvolvements, involvementGroups);
         // 歌った人として言うか。題の括弧・説明文・カードで同じ判定（IsSinger）を使う。
         bool sangAsSelf = IsSinger(aliasIds, allPersonInvolvements);
-        var metaDescription = BuildPersonMetaDescription(displayName, allPersonInvolvements, involvementGroups, musicSections,
-            aliasIds, petitcureEntries, topVoice, sangAsSelf);
+        var (metaDescription, headRoleCode, headRoleLabel) = BuildPersonMetaDescription(displayName, allPersonInvolvements, involvementGroups, musicSections,
+            aliasIds, petitcureEntries, topVoice, sangAsSelf, songCards);
 
         // jobTitle は involvementGroups の RoleLabel（役職名 / 例：「監督」「脚本」）から
         // 担当話数の多い順で上位 3 件のラベルを取り出す。Count は当該役職での担当エピソード数。
@@ -763,22 +767,28 @@ public sealed class PersonsGenerator
 
         var jsonLd = JsonLdBuilder.Serialize(jsonLdDict);
 
-        // 題（<title>・og:title・twitter:title）には、名前の後ろに「何をした人か」を括弧で添える（「石田 彰（コロン役ほか）」）。
+        // 題（<title>・og:title・twitter:title）には、名前の後ろに「何をした人か」を括弧で添える（「石田 彰（コロン役）」）。
         // ページの見出し・パンくず・カードの見出しは名前だけのまま。
         var titleNote = BuildPersonTitleNote(allPersonInvolvements, topVoice, musicSections, sangAsSelf,
-            BuildSongGroupLines(songCards).Select(l => l.Label).ToList(), petitcureEntries);
+            BuildSongGroupLines(songCards).Select(l => l.Label).ToList(), petitcureEntries, headRoleCode, headRoleLabel,
+            WritingRoleLabels(songCards, musicSections));
         TitleNoteStats.Record(titleNote.Rule);
 
         var layout = new LayoutModel
         {
-            PageTitle = titleNote.Text.Length > 0 ? $"{displayLabel}（{titleNote.Text}）" : displayLabel,
+            // 題の括弧は 1 つだけ。見分けの括弧（「佐藤 元 (アニメーター)」の「(アニメーター)」）は見出しと URL にだけ出し、
+            // 題には括弧の無い名前を使う（「佐藤 元（アニメーター）」「佐藤 元（小松崎純一役）」）。題の括弧が無い人だけ、見分けの括弧を題に出す。
+            PageTitle = titleNote.Text.Length > 0 ? $"{displayName}（{titleNote.Text}）" : displayLabel,
             MetaDescription = metaDescription,
             // パンくずの中間の段は、本人が載っている一覧（スタッフ → 声の出演 → 歌唱 → 音楽制作 の順で最初のもの）。
             // どの一覧にも載っていなければ中間の段を置かない。
             Breadcrumbs = CreatorListMembership.DetailBreadcrumbs(_ctx.CreatorLists.ListForPerson(person.PersonId), displayLabel),
             OgType = "profile",
             JsonLd = jsonLd,
-            OgCard = BuildOgCard(displayLabel, allPersonInvolvements, songCards, firstAppearance, sangAsSelf)
+            // カードの見出しも題と同じく、題の括弧（＝透かし）がある人は見分けの括弧の無い名前にする（透かしで見分けが付き、
+            // 「佐藤 元 (アニメーター)」の見出しと「アニメーター」の透かしが同じ言葉で並ばないように）。
+            OgCard = BuildOgCard(titleNote.Text.Length > 0 ? displayName : displayLabel, allPersonInvolvements, songCards, firstAppearance, sangAsSelf, titleNote.Text,
+                aliasIds, petitcureEntries, musicSections)
         };
 
         _page.RenderAndWriteFile(personUrl, "persons-detail.sbn", content, layout);
@@ -788,7 +798,8 @@ public sealed class PersonsGenerator
     /// <summary>
     /// 人物詳細ページの OGP カードを組み立てる（プロフィール組み）。
     /// 「氏名 → 何をしてきたか（役職ごとの作品、役職ごとの曲）→ 初参加」の順に置き、「プリキュアで何をしてきた人か」を事績で示す。
-    /// 色帯は人物の青（声の出演しかない人物は緑、歌手と音楽だけの人は音楽の紫）、透かしは主な役職（歌手は「歌」）。
+    /// 色帯は人物の青（声の出演しかない人物は緑、歌手と音楽だけの人は音楽の紫）、透かしは題の括弧と同じ役・役職（<paramref name="titleNote"/>。
+    /// 「アニメーター」「レジーナ役」「キュアソード・剣崎真琴役 / 歌」など。題・説明文の頭・カードは同じ選び方で同じ役を出す）。
     /// 担当した話数・本数・曲数は出さない（役職を足した延べの数では仕事の大きさが読めず、クレジットの入力が進むたびに変わってしまうため）。
     /// 歌手（<paramref name="isSinger"/>）は曲の項目を先に、声の出演などの項目を後ろに並べ、初参加も最初の曲にする。
     /// それ以外の人は本編の役職の項目を先に、曲の項目を後ろに並べる（本編のクレジットが無い作詞家・作曲家は曲だけになる）。
@@ -797,22 +808,74 @@ public sealed class PersonsGenerator
     /// 声の出演をしたことのある歌手と、歌うこともある声優を分ける。本人の名義で歌（コーラスは除く）を担当した録音があり、
     /// 本編のクレジットに主な役職（メインスタッフかオープニングの役職。主題歌・挿入歌の役職は除く）が無い人を歌手とする。声優がキャラクターの名義で歌った曲は数えない。
     /// </param>
+    /// <param name="titleNote">題の括弧（<see cref="BuildPersonTitleNote"/>）。透かしに同じ文字を出す。空なら主な役職などで決める。</param>
+    /// <param name="aliasIds">本人の名義。本編の役職も曲の項目も無い人（盤の演奏・録音・音盤製作だけの人）は、盤の音楽クレジットを項目にする
+    /// （<see cref="BuildDiscCreditLines"/>）。</param>
+    /// <param name="petitcureEntries">ぷちきゅあの項目。ほかの項目が何も無い人（ぷちきゅあだけの人）は、ぷちきゅあの役職を項目にする。</param>
+    /// <param name="musicSections">音楽の区分。盤の音楽クレジットも無い人（劇伴が使った曲の作曲者など）は、区分の行（「役職　『作品』劇伴」）を項目にする。</param>
     private OgCardSpec BuildOgCard(
         string displayName,
         IReadOnlyList<Involvement> mainInvolvements,
         IReadOnlyList<PersonSongCard> songCards,
         FirstAppearance? firstAppearance,
-        bool isSinger)
+        bool isSinger,
+        string titleNote,
+        IReadOnlyList<int> aliasIds,
+        IReadOnlyList<string> petitcureEntries,
+        IReadOnlyList<PersonMusicSection> musicSections)
     {
         // 曲の項目を別に並べる人は、主題歌・挿入歌の役職を本編の項目にしない（同じ仕事が二重に出るため）。
         var career = OgCareerCardParts.BuildCareerLines(_ctx, mainInvolvements, excludeSongRoles: songCards.Count > 0);
         var songs = BuildSongGroupLines(songCards);
         var facts = isSinger ? songs.Concat(career).ToList() : career.Concat(songs).ToList();
+        // 本編の役職も曲の項目も無い人：盤の音楽クレジット（演奏・録音・音盤製作など）を項目にし、初参加はいちばん早い盤にする。
+        OgCardFactLine? discDebut = null;
+        if (facts.Count == 0)
+        {
+            var (discLines, debutLine) = BuildDiscCreditLines(aliasIds);
+            facts = discLines.ToList();
+            discDebut = debutLine;
+        }
+        // それも無い人（劇伴が使った曲〔著作物〕の作曲者など）：音楽の区分の行から、役職ごとに「『作品』劇伴」などを並べた段。
+        if (facts.Count == 0)
+        {
+            facts = musicSections
+                .SelectMany(sec => sec.Kinds.SelectMany(k => k.Items))
+                .SelectMany(i => i.Roles.Select(r => (Role: r, Value: i.SubLabel.StartsWith("劇伴", StringComparison.Ordinal)
+                    ? $"『{i.Title}』劇伴" : $"『{PrecureDataStars.TemplateRendering.JapaneseQuotes.InQuotes(i.Title)}』")))
+                .GroupBy(x => x.Role.Code, StringComparer.Ordinal)
+                .Select(g =>
+                {
+                    var items = g.Select(x => x.Value).Distinct(StringComparer.Ordinal).ToList();
+                    string color = OgRolePalette.ColorFor(g.Key);
+                    return (items.Count, Order: (int)g.First().Role.DisplayOrder, Line: new OgCardFactLine(g.First().Role.Label, "")
+                    {
+                        LabelColorHex = color.Length > 0 ? color : OgCardColors.Music,
+                        Items = items.Take(OgCareerCardParts.GroupItemsMax).ToList(),
+                        ItemsHaveMore = items.Count > OgCareerCardParts.GroupItemsMax
+                    });
+                })
+                .OrderByDescending(x => x.Count).ThenBy(x => x.Order)
+                .Select(x => x.Line)
+                .ToList();
+        }
+        // それも無いぷちきゅあだけの人：ぷちきゅあの役職（「役職（2025年『ぷちきゅあ…』）」の役職と作品）を項目にする。
+        if (facts.Count == 0)
+        {
+            facts = petitcureEntries.Select(e =>
+            {
+                int paren = e.IndexOf('（');
+                if (paren <= 0 || !e.EndsWith('）')) return new OgCardFactLine("", e);
+                string work = e[(paren + 1)..^1];
+                int q = work.IndexOf('『');
+                return new OgCardFactLine(e[..paren], q >= 0 ? work[q..] : work);
+            }).ToList();
+        }
 
-        // 透かしは主な役職。本編の役職が無く音楽だけの人は、曲のいちばん多い役職（作詞・作曲など）。
+        // 透かしは題の括弧と同じ役・役職。題の括弧が無い人だけ、主な役職（本編の役職が無く音楽だけの人は、曲のいちばん多い役職）。
         string mainRole = OgCareerCardParts.ResolveMainRoleLabel(_ctx, mainInvolvements);
         bool musicOnly = !isSinger && mainRole.Length == 0 && songs.Count > 0;
-        string watermark = isSinger ? "歌" : musicOnly ? songs[0].Label : mainRole;
+        string watermark = titleNote.Length > 0 ? titleNote : isSinger ? "歌" : musicOnly ? songs[0].Label : mainRole;
 
         bool voiceOnly = mainInvolvements.Count > 0 && mainInvolvements.All(i => i.IsVoiceCast);
         string bandColor = isSinger || musicOnly ? OgCardColors.Music : voiceOnly ? OgCardColors.VoiceActor : OgCardColors.Staff;
@@ -834,6 +897,10 @@ public sealed class PersonsGenerator
         else if (firstAppearance is not null)
         {
             debut = new OgCardFactLine("初参加", firstAppearance.ToPlainText());
+        }
+        else if (discDebut is not null)
+        {
+            debut = discDebut;
         }
 
         // 前置きは置かない。「クリエイター」と名乗らせなくても、氏名と担当役職の並びで何者かは伝わる。
@@ -861,6 +928,96 @@ public sealed class PersonsGenerator
         if (OgCareerCardParts.HasPrincipalStaffRole(_ctx, mainInvolvements)) return false;
         return !mainInvolvements.Any(i => i.IsVoiceCast)
             || (_directOwnVocalAliases is not null && aliasIds.Any(_directOwnVocalAliases.Contains));
+    }
+
+    /// <summary>音楽の区分の「作詞・作曲・編曲」の名前（<see cref="BuildPersonMusicSections"/> の区分の名前と同じ）。</summary>
+    private const string WritingSectionLabel = "作詞・作曲・編曲";
+
+    /// <summary>音楽の区分の名前を、説明文・題で言う形にする（「演奏等」→「演奏」、「コーラスのみ」→「コーラス」）。</summary>
+    private static string MusicSectionLabel(string label) => label.Replace("演奏等", "演奏").Replace("コーラスのみ", "コーラス");
+
+    /// <summary>
+    /// 作詞・作曲・編曲の区分で、その人がした役職の名前。曲の役職（作詞・作曲・編曲など）を曲の多い順 → 役職の表示順
+    /// （題の括弧・カードの透かしと同じ並び）。曲の役職が無ければ、劇伴の作曲・編曲（話数の多い順）と、劇伴が使った曲（著作物）の役職。
+    /// </summary>
+    private IReadOnlyList<string> WritingRoleLabels(IReadOnlyList<PersonSongCard> songCards, IReadOnlyList<PersonMusicSection> musicSections)
+    {
+        var song = songCards
+            .SelectMany(c => c.Roles.Where(r => MusicCreditViewBuilder.GroupOf(_ctx, r.Code) == MusicCreditGroups.Writing).Select(r => (Role: r, c.SongId)))
+            .GroupBy(x => x.Role.Code, StringComparer.Ordinal)
+            .Select(g => (g.First().Role.Label, Songs: g.Select(x => x.SongId).Distinct().Count(), g.First().Role.DisplayOrder))
+            .OrderByDescending(x => x.Songs).ThenBy(x => x.DisplayOrder)
+            .Select(x => x.Label)
+            .ToList();
+        if (song.Count > 0) return song;
+        var writing = musicSections.FirstOrDefault(s => s.Label == WritingSectionLabel);
+        if (writing is null) return Array.Empty<string>();
+        return writing.Kinds
+            .SelectMany(k => k.BgmGroups.Select(g => (Label: g.RoleLabel, N: g.EpisodeCount, Order: 0))
+                .Concat(k.Items.SelectMany(i => i.Roles).Select(r => (Label: r.Label, N: 1, Order: (int)r.DisplayOrder))))
+            .Where(x => !string.IsNullOrWhiteSpace(x.Label))
+            .GroupBy(x => x.Label, StringComparer.Ordinal)
+            .OrderByDescending(g => g.Sum(x => x.N)).ThenBy(g => g.Min(x => x.Order))
+            .Select(g => g.Key)
+            .ToList();
+    }
+
+    /// <summary>
+    /// 盤の音楽クレジット（演奏・録音・音盤製作など）だけの人のカードの項目と初参加。役職ごとに 1 項目で、
+    /// 値は関わった先の並び（発売日の早い順。入りきらない分は描画の側が後ろから落として「ほか」と添える）。
+    /// 項目の並びは関わった先の多い役職 → 役職の表示順。初参加は、いちばん早い盤（「『盤の名前』（2008.3.5）」）。
+    /// 値は、関わった曲・劇伴・盤（ページの本文と同じ並び。曲は「曲名」、劇伴は『作品』劇伴、盤は『盤の名前』。祥太さん 11-30「当然A」）。
+    /// </summary>
+    private (IReadOnlyList<OgCardFactLine> Lines, OgCardFactLine? Debut) BuildDiscCreditLines(IReadOnlyList<int> aliasIds)
+    {
+        var rows = aliasIds.Where(_ctx.MusicCredits.ByPersonAlias.ContainsKey)
+            .SelectMany(id => _ctx.MusicCredits.ByPersonAlias[id])
+            .ToList();
+        if (rows.Count == 0) return (Array.Empty<OgCardFactLine>(), null);
+
+        // 行の盤（出典の盤。盤そのものに付いた行はその盤）。
+        Product? DiscOf(MusicCredit r)
+            => (r.SourceProductCatalogNo ?? r.ProductCatalogNo) is string pc && _ctx.MusicCredits.ProductByCatalogNo.TryGetValue(pc, out var p) ? p : null;
+        string ItemOf(MusicCredit r)
+        {
+            if (MusicCreditViewBuilder.DescribeTarget(_ctx, r) is not { } t) return "";
+            return r.TargetKind switch
+            {
+                MusicCreditTargetKinds.Song or MusicCreditTargetKinds.SongRecording => $"「{PrecureDataStars.TemplateRendering.JapaneseQuotes.InQuotes(t.Title)}」",
+                MusicCreditTargetKinds.BgmSession => $"『{t.Title}』劇伴",
+                _ => $"『{PrecureDataStars.TemplateRendering.JapaneseQuotes.InQuotes(t.Title)}』",
+            };
+        }
+        DateTime SortOf(MusicCredit r) => MusicCreditViewBuilder.DescribeTarget(_ctx, r) is { } t ? t.Sort : DateTime.MaxValue;
+
+        var lines = rows
+            .GroupBy(r => r.RoleCode, StringComparer.Ordinal)
+            .Select(g =>
+            {
+                var items = g.Select(r => (Item: ItemOf(r), Sort: SortOf(r), Order: MusicCreditViewBuilder.TargetOrder(_ctx, r)))
+                    .Where(x => x.Item.Length > 0)
+                    .OrderBy(x => x.Sort).ThenBy(x => x.Order)
+                    .Select(x => x.Item)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+                int displayOrder = _roleMap!.TryGetValue(g.Key, out var role) ? role.DisplayOrder ?? 0 : 0;
+                string color = OgRolePalette.ColorFor(g.Key);
+                return (items.Count, displayOrder, Line: new OgCardFactLine(MusicCreditViewBuilder.RoleName(_ctx, g.Key), "")
+                {
+                    LabelColorHex = color.Length > 0 ? color : OgCardColors.Music,
+                    Items = items.Take(OgCareerCardParts.GroupItemsMax).ToList(),
+                    ItemsHaveMore = items.Count > OgCareerCardParts.GroupItemsMax
+                });
+            })
+            .Where(x => x.Count > 0)
+            .OrderByDescending(x => x.Count).ThenBy(x => x.displayOrder)
+            .Select(x => x.Line)
+            .ToList();
+
+        var first = rows.Select(DiscOf).Where(d => d is not null).OrderBy(d => d!.ReleaseDate).ThenBy(d => d!.ProductCatalogNo, StringComparer.Ordinal).FirstOrDefault();
+        OgCardFactLine? debut = first is null ? null
+            : new OgCardFactLine("初参加", $"『{PrecureDataStars.TemplateRendering.JapaneseQuotes.InQuotes(first.Title)}』（{first.ReleaseDate.Year}.{first.ReleaseDate.Month}.{first.ReleaseDate.Day}）");
+        return (lines, debut);
     }
 
     /// <summary>
@@ -920,7 +1077,7 @@ public sealed class PersonsGenerator
     /// 各話の主題歌が無い人（映画の主題歌だけを歌った人など）に出す。
     /// どれも無くぷちきゅあだけに関わった人は、ぷちきゅあの役職（<paramref name="petitcureEntries"/>。数には使わない）。
     /// </summary>
-    private string BuildPersonMetaDescription(
+    private (string Text, string? HeadRoleCode, string? HeadRoleLabel) BuildPersonMetaDescription(
         string displayName,
         IReadOnlyList<Involvement> involvements,
         IReadOnlyList<InvolvementGroup> involvementGroups,
@@ -928,7 +1085,8 @@ public sealed class PersonsGenerator
         IReadOnlyList<int> aliasIds,
         IReadOnlyList<string> petitcureEntries,
         TopVoice? topVoice,
-        bool sangAsSelf)
+        bool sangAsSelf,
+        IReadOnlyList<PersonSongCard> songCards)
     {
         const int targetMaxChars = 150;
         var roleByCode = _ctx.RoleByCode;
@@ -961,8 +1119,8 @@ public sealed class PersonsGenerator
             .ThenByDescending(g => g.Count)
             .ToList();
 
-        // 項目：重さの段（小さいほど重い）・段の中の並び・1 回きりの仕事か・文。
-        var entries = new List<(int Class, int Order, bool OneOff, string Text)>();
+        // 項目：重さの段（小さいほど重い）・段の中の並び・1 回きりの仕事か・文・役職（スタッフの役職の項目だけ。題の括弧に使う）。
+        var entries = new List<(int Class, int Order, bool OneOff, string Text, string? RoleCode, string? RoleLabel)>();
         foreach (var g in groups)
         {
             var works = g.SeriesRows
@@ -975,20 +1133,26 @@ public sealed class PersonsGenerator
             bool once = works.Sum(w => w.Weight) <= 1;
             if (g.HasCharacterColumn)
             {
-                string character = works[0].Rows.SelectMany(Characters).FirstOrDefault() ?? "";
-                // 題の括弧と同じ役名にそろえる（プリキュアの役は「キュアブラック・美墨なぎさ」の形。topVoice は同じ選び方で引いた同じ役）。
-                if (character.Length > 0 && topVoice is not null) character = topVoice.Name;
+                // 役は題の括弧と同じ役（topVoice。同じ選び方で引いた同じ役。プリキュアの役は「キュアブラック・美墨なぎさ」の形）。
+                // 担当量のいちばん多い作品の行に役名が無くても、選んだ役で言う。選んだ役が無いときだけ、その作品の最初の役名。
+                string character = topVoice?.Name ?? works[0].Rows.SelectMany(Characters).FirstOrDefault() ?? "";
                 if (character.Length > 0)
                 {
                     // 「ほか」だけで済ませず、残りの役の数（役が 1 つなら残りの作品の数）を言う。
                     int otherRoles = g.SeriesRows.SelectMany(CharacterKeys).Distinct(StringComparer.Ordinal).Count() - 1;
                     int otherWorks = works.Count - 1;
-                    string work = Work(works[0].Year, works[0].Title);
+                    // 作品は、選んだ役（topVoice）を演じた作品のうち担当量のいちばん多いもの。プリキュアの役を先に選ぶので、
+                    // 担当量のいちばん多い作品（works[0]）とは限らない。
+                    var roleWork = topVoice is not null && topVoice.SeriesTitle.Length > 0
+                        ? works.FirstOrDefault(w => string.Equals(w.Title, topVoice.SeriesTitle, StringComparison.Ordinal))
+                        : works[0];
+                    if (roleWork.Rows is null) roleWork = works[0];
+                    string work = Work(roleWork.Year, roleWork.Title);
                     bool lead = topVoice is { Lead: true };
                     entries.Add((lead ? 2 : 5, 0, once && !lead,
                         otherRoles > 0 ? $"{character}役（{work}）ほか {otherRoles} 役"
                         : otherWorks > 0 ? $"{character}役（{work}ほか {otherWorks} 作品）"
-                        : $"{character}役（{work}）"));
+                        : $"{character}役（{work}）", null, null));
                     continue;
                 }
             }
@@ -1004,7 +1168,8 @@ public sealed class PersonsGenerator
             bool principal = OgCareerCardParts.HasPrincipalStaffRole(_ctx,
                 involvements.Where(i => !i.IsVoiceCast && string.Equals(i.RoleCode, g.RoleCode, StringComparison.Ordinal)).ToList());
             entries.Add((principal ? 1 : 6, RoleOrder(g), once && !principal,
-                $"{g.RoleLabel}（{string.Join("、", works.Take(2).OrderBy(w => w.Year, StringComparer.Ordinal).Select(w => WorkWithEpisodes(w.Year, w.Title, w.Rows)))}{(works.Count > 2 ? "ほか" : "")}）"));
+                $"{g.RoleLabel}（{string.Join("、", works.Take(2).OrderBy(w => w.Year, StringComparer.Ordinal).Select(w => WorkWithEpisodes(w.Year, w.Title, w.Rows)))}{(works.Count > 2 ? "ほか" : "")}）",
+                g.RoleCode, g.RoleLabel));
         }
 
         // 本人の名義で歌った、本線の TV の各話の主題歌。OP を先、ED を後ろ。作品は使われた話数の多い順に 2 作まで選び、年の順に並べる。
@@ -1020,90 +1185,128 @@ public sealed class PersonsGenerator
                 .ToList();
             if (works.Count == 0) continue;
             entries.Add((cls, 0, false,
-                $"{kind} 主題歌（{string.Join("、", works.Take(2).OrderBy(w => w.Series.StartDate).Select(w => Work(w.Series.StartDate.Year.ToString(), w.Series.Title)))}{(works.Count > 2 ? "ほか" : "")}）"));
+                $"{kind} 主題歌（{string.Join("、", works.Take(2).OrderBy(w => w.Series.StartDate).Select(w => Work(w.Series.StartDate.Year.ToString(), w.Series.Title)))}{(works.Count > 2 ? "ほか" : "")}）", null, null));
         }
 
-        // 音楽の区分（件数の多い順）。本編のクレジットが無い人と、歌った人で各話の主題歌が無い人に出す。
+        // 音楽の区分。本編のクレジットが無い人と、歌った人で各話の主題歌が無い人に出す。
+        // 作詞・作曲・編曲の区分を先に（演奏・レコーディング・音盤製作より数段重い仕事。祥太さん 11-30）、ほかは件数の多い順。
+        // 作詞・作曲・編曲の区分の名前は、その人がした役職だけをつなぐ（WritingRoleLabels。「作詞・作曲：歌 3 曲」。
+        // 題の括弧「作詞」と頭がそろう）。ほかの区分の名前は MusicSectionLabel（「演奏」「コーラス」など）。
+        var writingRoleLabels = WritingRoleLabels(songCards, musicSections);
         if (groups.Count == 0 || (sangAsSelf && themes.Count == 0))
         {
             int order = 0;
             foreach (var s in musicSections
                 .Where(s => !string.IsNullOrWhiteSpace(s.Label) && s.SongCount + s.BgmCount + s.DiscCount > 0)
-                .OrderByDescending(s => s.SongCount + s.BgmCount + s.DiscCount))
+                .OrderBy(s => s.Label == WritingSectionLabel ? 0 : 1)
+                .ThenByDescending(s => s.SongCount + s.BgmCount + s.DiscCount))
             {
                 var counts = new List<string>();
                 if (s.SongCount > 0) counts.Add($"歌 {s.SongCount} 曲");
                 if (s.BgmCount > 0) counts.Add($"劇伴 {s.BgmCount} 曲");
                 if (s.DiscCount > 0) counts.Add($"CD {s.DiscCount} 枚");
-                entries.Add((4, 100 + order++, false, $"{s.Label.Replace("演奏等", "演奏")}：{string.Join("・", counts)}"));
+                string label = s.Label == WritingSectionLabel && writingRoleLabels.Count > 0 ? string.Join("・", writingRoleLabels) : MusicSectionLabel(s.Label);
+                entries.Add((4, 100 + order++, false, $"{label}：{string.Join("・", counts)}", null, null));
             }
         }
 
         // もっと重い仕事がある人では、1 回きりの仕事を出さない。
         if (entries.Any(x => !x.OneOff)) entries.RemoveAll(x => x.OneOff);
 
-        string text = JoinWithin(entries.OrderBy(x => x.Class).ThenBy(x => x.Order).Select(x => x.Text), targetMaxChars);
+        var ordered = entries.OrderBy(x => x.Class).ThenBy(x => x.Order).ToList();
+        string text = JoinWithin(ordered.Select(x => x.Text), targetMaxChars);
         if (text.Length == 0) text = JoinWithin(petitcureEntries, targetMaxChars);
-        return text.Length > 0 ? text : $"{displayName}さん";
+        // 頭の項目がスタッフの役職なら、その役職（題の括弧にも同じ役職を出す）。
+        var head = ordered.FirstOrDefault();
+        return (text.Length > 0 ? text : $"{displayName}さん", head.RoleCode, head.RoleLabel);
     }
 
     /// <summary>
     /// 人物詳細の題（&lt;title&gt;）で、名前の後ろの括弧に入れる「何をした人か」を決める。上から順に当てはめ、最初に当たったものを使う。
-    /// 判定は OGP カードと説明文と同じものを使う。括弧の中身は縮めない。
+    /// 判定は OGP カードと説明文と同じものを使う。括弧の中身は縮めない。ほかにも仕事があっても「ほか」は付けない
+    /// （ほかの仕事の数は説明文の「ほか 2 役」などで言う）。
     /// <list type="number">
     ///   <item>主な役職（その作品のメインスタッフか、オープニングにクレジットされる役職。<see cref="OgCareerCardParts.HasPrincipalStaffRole"/>）が
-    ///     ある人：カードの透かしと同じ役職名（<see cref="OgCareerCardParts.ResolveMainRoleLabel"/>）。ほかにも役職か声の出演があれば「ほか」。</item>
+    ///     ある人：説明文の頭と同じ役職（役職の表示の順でいちばん前）。作画の役職（<see cref="AnimatorRoleCodes"/>）は「アニメーター」。</item>
     ///   <item>歌った人（<paramref name="sangAsSelf"/>。本人の名義で歌い、主な役職が無い人。声の出演のある人は、本人の名義が録音に直に
-    ///     載っているときだけ）：「歌」。声の出演があり、いちばん多く演じた役がプリキュアか個別ページを持つキャラクターなら「〇〇役 / 歌」
+    ///     載っているときだけ）：「歌」。声の出演があり、選んだ役がプリキュアの役・仲間の役（か、映画の個別ページのあるキャラクターの役）なら「〇〇役 / 歌」
     ///     （役と歌は種類の違う仕事なので、半角の「/」で区切る）。</item>
-    ///   <item>声の出演の人：説明文と同じ「いちばん多く演じた役」＋「役」。ほかにも役か役職があれば「ほか」。</item>
-    ///   <item>主でない役職だけの人：いちばん多い役職名。ほかにもあれば「ほか」。</item>
+    ///   <item>声の出演の人：説明文と同じ「いちばん多く演じた役」＋「役」。</item>
+    ///   <item>主でない役職だけの人：説明文の頭と同じ役職（役職の表示の順でいちばん前。1 回きりの仕事を外した後）。作画の役職は「アニメーター」。</item>
     ///   <item>本編のクレジットが無く、音楽のクレジットだけの人：曲でいちばん多い役職（作詞・作曲・編曲など。カードの透かしと同じ）。
-    ///     曲の役職が無ければ、件数のいちばん多い音楽の区分（演奏・レコーディングなど）。ほかにもあれば「ほか」。</item>
+    ///     曲の役職が無ければ、件数のいちばん多い音楽の区分（演奏・レコーディングなど）。</item>
     ///   <item>ぷちきゅあだけの人：ぷちきゅあでの役職。</item>
     ///   <item>どれも無い人：括弧を付けない。</item>
     /// </list>
     /// プリキュアの台帳にいるキャラクターの役は、「変身後の名前・変身前の名前」で言う（「キュアブラック・美墨なぎさ役」）。
     /// </summary>
+    /// <summary>
+    /// 題の括弧で「アニメーター」と言う作画の役職（手描きの原画・動画・作画監督とその仲間）。デジタル彩色・CG のアニメーター・
+    /// 背景レイアウトは入れない（祥太さん 11-30「アニメーターつったろ？」、11-29「デジタル彩色はあのメーターではないだろ」）。
+    /// </summary>
+    private static readonly HashSet<string> AnimatorRoleCodes = new(StringComparer.Ordinal)
+    {
+        "KEY_ANIMATION", "SECOND_KEY_ANIMATION", "IN_BETWEEN_ANIMATION", "IN_BETWEEN_CHECK",
+        "ANIMATION_DIRECTOR", "CHIEF_ANIMATION_DIRECTOR", "ASSISTANT_ANIMATION_DIRECTOR",
+        "EFFECT_ANIMATION_DIRECTOR", "ACTION_ANIMATION_DIRECTOR", "COOKING_ANIMATION_DIRECTOR", "ANIMAL_ANIMATION_DIRECTOR",
+        "MAIN_ANIMATOR", "CHIEF_ANIMATOR", "LAYOUT_COOPERATION", "HISTORICAL_PRECURE_KEY_ANIMATION",
+        "OPENING_KEY_ANIMATION", "ENDING_KEY_ANIMATION", "SUBTITLE_KEY_ANIMATION", "EYECATCH_KEY_ANIMATION", "OPED_ANIMATION_DIRECTOR",
+        "OPANIM_KEY_ANIMATION", "OPANIM_SECOND_KEY_ANIMATION", "OPANIM_DIGITAL_IN_BETWEEN", "OPANIM_IN_BETWEEN_CHECK",
+        "OPANIM_ANIMATION_DIRECTOR", "OPANIM_CHIEF_ANIMATION_DIRECTOR",
+        "EDANIM_KEY_ANIMATION", "EDANIM_SECOND_KEY_ANIMATION", "EDANIM_IN_BETWEEN_ANIMATION", "EDANIM_IN_BETWEEN_CHECK", "EDANIM_ANIMATION_DIRECTOR",
+    };
+
     private (string Text, int Rule) BuildPersonTitleNote(
         IReadOnlyList<Involvement> involvements,
         TopVoice? voice,
         IReadOnlyList<PersonMusicSection> musicSections,
         bool sangAsSelf,
         IReadOnlyList<string> songRoleLabels,
-        IReadOnlyList<string> petitcureEntries)
+        IReadOnlyList<string> petitcureEntries,
+        string? headRoleCode,
+        string? headRoleLabel,
+        IReadOnlyList<string> writingRoleLabels)
     {
+        // スタッフの役職は、説明文の頭と同じ役職（役職の表示の順でいちばん前。1 回きりの仕事を外した後）。作画の役職は「アニメーター」。
+        string StaffLabel()
+        {
+            if (headRoleCode is not null && AnimatorRoleCodes.Contains(headRoleCode)) return "アニメーター";
+            if (!string.IsNullOrEmpty(headRoleLabel)) return headRoleLabel;
+            return OgCareerCardParts.ResolveMainRoleLabel(_ctx, involvements);
+        }
         var staffRoleCodes = involvements.Where(i => !i.IsVoiceCast && !string.IsNullOrEmpty(i.RoleCode))
             .Select(i => i.RoleCode).Distinct(StringComparer.Ordinal).ToList();
-        bool hasVoice = involvements.Any(i => i.IsVoiceCast);
 
         if (OgCareerCardParts.HasPrincipalStaffRole(_ctx, involvements))
         {
-            string label = OgCareerCardParts.ResolveMainRoleLabel(_ctx, involvements);
-            return label.Length == 0 ? ("", 7) : (label + (staffRoleCodes.Count > 1 || hasVoice ? "ほか" : ""), 1);
+            string label = StaffLabel();
+            return label.Length == 0 ? ("", 7) : (label, 1);
         }
         if (sangAsSelf)
-            return (voice is { Featured: true } ? $"{voice.Name}役 / 歌" : "歌", 2);
+            return (voice is { Lead: true } ? $"{voice.Name}役 / 歌" : "歌", 2);
         if (voice is not null)
-            return (voice.Name + "役" + (voice.OtherRoles > 0 || staffRoleCodes.Count > 0 ? "ほか" : ""), 3);
+            return (voice.Name + "役", 3);
         if (staffRoleCodes.Count > 0)
         {
-            string label = OgCareerCardParts.ResolveMainRoleLabel(_ctx, involvements);
-            return label.Length == 0 ? ("", 7) : (label + (staffRoleCodes.Count > 1 ? "ほか" : ""), 4);
+            string label = StaffLabel();
+            return label.Length == 0 ? ("", 7) : (label, 4);
         }
         var sections = musicSections
             .Where(x => !string.IsNullOrWhiteSpace(x.Label) && x.SongCount + x.BgmCount + x.DiscCount > 0)
             .OrderByDescending(x => x.SongCount + x.BgmCount + x.DiscCount).ToList();
         // 曲での役職（作詞・作曲・編曲・歌など）のうち、曲のいちばん多いもの（カードの透かしと同じ）。
         if (songRoleLabels.Count > 0)
-            return (songRoleLabels[0] + (songRoleLabels.Count > 1 || sections.Count > 1 ? "ほか" : ""), 5);
+            return (songRoleLabels[0], 5);
+        // 曲の役職が無い人：説明文と同じく作詞・作曲・編曲の区分を先に（劇伴でした役職の名前）、ほかは件数の多い区分。
+        if (sections.Any(s => s.Label == WritingSectionLabel) && writingRoleLabels.Count > 0)
+            return (writingRoleLabels[0], 5);
         if (sections.Count > 0)
-            return (sections[0].Label.Replace("演奏等", "演奏") + (sections.Count > 1 ? "ほか" : ""), 5);
+            return (MusicSectionLabel(sections[0].Label), 5);
         if (petitcureEntries.Count > 0)
         {
             // ぷちきゅあの項目は「役職（2025年『ぷちきゅあ…』）」の形。役職の所だけを使う。
             int paren = petitcureEntries[0].IndexOf('（');
-            return ((paren > 0 ? petitcureEntries[0][..paren] : petitcureEntries[0]) + (petitcureEntries.Count > 1 ? "ほか" : ""), 6);
+            return (paren > 0 ? petitcureEntries[0][..paren] : petitcureEntries[0], 6);
         }
         return ("", 7);
     }
@@ -1111,12 +1314,23 @@ public sealed class PersonsGenerator
     /// <summary>
     /// 題の括弧と説明文に出す、声の出演のいちばん多く演じた役。<paramref name="Name"/> は役名（プリキュアの台帳にいるキャラクターは
     /// 「変身後の名前・変身前の名前」、それ以外はクレジットの役名）、<paramref name="Featured"/> はプリキュアか個別ページを持つキャラクターか、
-    /// <paramref name="Lead"/> はプリキュアの役・妖精の役か（プリキュアの台帳にいるか、種別 PRECURE・ALLY）、<paramref name="OtherRoles"/> はほかに演じた役の数。
+    /// <paramref name="Lead"/> はプリキュアの役・妖精の役か（プリキュアの台帳にいるか、種別 PRECURE・ALLY）、<paramref name="OtherRoles"/> はほかに演じた役の数、
+    /// <paramref name="SeriesTitle"/> はその役を演じた作品（説明文の「〇〇役（2015年『作品』）」の作品）、
+    /// <paramref name="MovieMinor"/> は映画の役で、個別ページの無いキャラクターの役（TV の役と主題歌の歌より軽い）。
     /// </summary>
-    private sealed record TopVoice(string Name, bool Featured, bool Lead, int OtherRoles);
+    private sealed record TopVoice(string Name, bool Featured, bool Lead, int OtherRoles, string SeriesTitle, bool MovieMinor = false);
 
     /// <summary>
-    /// いちばん多く演じた役を引く：担当量（話数。映画や作品単位の関与は 1 本）のいちばん多い作品の、最初にクレジットされた役。
+    /// 題の括弧・説明文・カードの透かしに出す役を引く。上から順に比べて選ぶ：
+    /// <list type="number">
+    ///   <item>プリキュアの役（プリキュアの台帳にいるか、種別 PRECURE）は何より先。プリキュアの役どうしは出た量の多い役。</item>
+    ///   <item>名前のある役を 1 つでも持つ人は、名前のある役の中から選ぶ。個別ページのあるキャラクターの役（作品の中の種族・手下の名前を含む）と、
+    ///     ふつうの言葉でない役名（<see cref="GenericRoleName"/>）が名前のある役。名前の無い役（「女性」「街の人々」など）しか無い人は、その中から選ぶ。</item>
+    ///   <item>点の高い役。点 ＝ 出た量 × 種類の重み。出た量は TV（映画でない作品）の話数と、映画 1 本を TV の 3 話として数えたものの和
+    ///     （<see cref="MovieEpisodeEquivalent"/>。同じキャラクターの別の名義も 1 つの役として数える）。重みは仲間 1.6・敵 1.0・とりまく人々 0.8
+    ///     （種類の分からない役もここ）・個別ページの無い映画の役 0.3 で、10 倍の整数で掛ける（小数の誤差で同点が崩れないように）。</item>
+    ///   <item>点が同じなら、種類の序列（仲間 ＞ 敵 ＞ とりまく人々）→ 候補の並び（担当量の多い作品の、最初にクレジットされた役）。</item>
+    /// </list>
     /// 声の出演が無ければ null。
     /// </summary>
     private TopVoice? TopVoiceRole(IReadOnlyList<Involvement> involvements, IReadOnlyList<InvolvementGroup> involvementGroups)
@@ -1124,43 +1338,122 @@ public sealed class PersonsGenerator
         var g = involvementGroups.FirstOrDefault(x => x.HasCharacterColumn && x.SeriesRows.Count > 0);
         if (g is null) return null;
         static int RowWeight(InvolvementSeriesRow r) => r.Episodes.Count > 0 ? r.Episodes.Count : 1;
-        var top = g.SeriesRows
-            .GroupBy(r => r.SeriesTitle, StringComparer.Ordinal)
-            .Select(x => (Weight: x.Sum(RowWeight), Rows: x.ToList()))
-            .OrderByDescending(x => x.Weight)
-            .FirstOrDefault();
-        if (top.Rows is null) return null;
-        // その作品の行の並びから、最初の役の名前とリンク先（キャラクター詳細の URL）を取る。
-        string name = ""; string href = "";
-        foreach (var row in top.Rows)
-        {
-            var names = row.CharacterNames.Split('、', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (names.Length == 0) continue;
-            name = names[0];
-            var links = row.CharacterNamesHtml.Split('、', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            var m = links.Length == names.Length ? CharacterHrefRegex.Match(links[0]) : System.Text.RegularExpressions.Match.Empty;
-            if (m.Success) href = System.Net.WebUtility.HtmlDecode(m.Groups[1].Value);
-            break;
-        }
-        if (name.Length == 0) return null;
 
-        // リンク先からキャラクターを引く（声の出演の関与のうち、キャラクター詳細の URL が同じもの）。
-        var characterIds = involvements
+        // 声の出演の関与のキャラクターと、そのキャラクターでクレジットされた役名。
+        var voiceAliases = involvements
             .Where(i => i.IsVoiceCast && i.CharacterAliasId.HasValue && _ctx.CharacterAliasById.ContainsKey(i.CharacterAliasId.Value))
-            .Select(i => _ctx.CharacterAliasById[i.CharacterAliasId!.Value].CharacterId)
-            .Distinct().ToList();
-        int characterId = characterIds.FirstOrDefault(id => href.Length > 0 && string.Equals(PathUtil.CharacterUrl(id), href, StringComparison.Ordinal));
-        bool ownPage = href.Length > 0 && !href.Contains("/guests/", StringComparison.Ordinal);
-        string transformName = "", preTransformName = "";
-        if (characterId != 0 && _precureTransformNameByCharacter!.TryGetValue(characterId, out var t))
-            (transformName, preTransformName) = t;
-        string kind = characterId != 0 && _characterKindById!.TryGetValue(characterId, out var k) ? k : "";
+            .Select(i => (Inv: i, Alias: _ctx.CharacterAliasById[i.CharacterAliasId!.Value]))
+            .ToList();
+        var characterIds = voiceAliases.Select(x => x.Alias.CharacterId).Distinct().ToList();
+        // リンク先の URL → キャラクター。個別ページを持たないキャラクターは作品ごとのまとめのページの URL を共有するので、
+        // 1 つの URL に複数のキャラクターが当たることがある。そのときは役名で見分ける。
+        // 行のリンク先は「#」より前だけを取っている（CharacterHrefRegex）ので、キャラクターの URL も「#」より前で比べる。
+        static string UrlWithoutFragment(string url) { int hash = url.IndexOf('#'); return hash < 0 ? url : url[..hash]; }
+        var charactersByUrl = characterIds.GroupBy(id => UrlWithoutFragment(PathUtil.CharacterUrl(id)), StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.ToList(), StringComparer.Ordinal);
+        var labelsByCharacter = voiceAliases
+            .GroupBy(x => x.Alias.CharacterId)
+            .ToDictionary(x => x.Key, x => x.SelectMany(v => new[] { v.Alias.Name, VoiceRoleLabel(v.Inv, v.Alias) }).ToHashSet(StringComparer.Ordinal));
+        int ResolveCharacter(string href, string name)
+        {
+            if (href.Length == 0 || !charactersByUrl.TryGetValue(href, out var ids)) return 0;
+            if (ids.Count == 1) return ids[0];
+            // 「A / B」の形の役名は、どれかの名前が合えばよい。
+            var parts = name.Split(" / ");
+            return ids.FirstOrDefault(id => labelsByCharacter.TryGetValue(id, out var labels) && parts.Any(labels.Contains));
+        }
+        bool IsPrecure(int characterId)
+            => characterId != 0 && (_precureTransformNameByCharacter!.ContainsKey(characterId)
+                || (_characterKindById!.TryGetValue(characterId, out var kind) && kind == "PRECURE"));
+        // 役の重さの序列（小さいほど先）。4 は映画の軽い役（個別ページの無いキャラクターの役）。
+        int Rank(int characterId, bool isMovie, bool ownPage)
+        {
+            string kind = characterId != 0 && _characterKindById!.TryGetValue(characterId, out var k) ? k : "";
+            // 映画の役は、個別ページのあるキャラクター（映画の大事なゲストを含む）なら TV の役と同じ序列で比べ、無ければ後ろ。
+            if (isMovie && !ownPage) return 4;
+            if (IsPrecure(characterId)) return 0;
+            // 種類の分からない役（リンクの無い役名、まとめのページを共有して見分けの付かない役）は、とりまく人々と同じに扱う。
+            return kind switch { "ALLY" => 1, "VILLAIN" => 2, _ => 3 };
+        }
 
-        string shown = transformName.Length == 0 ? name
+        // 候補の役：作品の担当量の多い順 → 作品の中の行の並び → 行の中の役の並び。
+        var candidates = new List<(string Name, string Href, int CharacterId, string SeriesTitle, bool IsMovie)>();
+        foreach (var work in g.SeriesRows
+            .GroupBy(r => r.SeriesTitle, StringComparer.Ordinal)
+            .Select(x => (Title: x.Key, Weight: x.Sum(RowWeight), Rows: x.ToList()))
+            .OrderByDescending(x => x.Weight))
+        {
+            foreach (var row in work.Rows)
+            {
+                bool isMovie = _seriesIdBySlug!.TryGetValue(row.SeriesSlug, out int rowSeriesId) && _ctx.IsMovieKindSeries(rowSeriesId);
+                var names = row.CharacterNames.Split('、', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                var links = row.CharacterNamesHtml.Split('、', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                for (int i = 0; i < names.Length; i++)
+                {
+                    var m = links.Length == names.Length ? CharacterHrefRegex.Match(links[i]) : System.Text.RegularExpressions.Match.Empty;
+                    string href = m.Success ? System.Net.WebUtility.HtmlDecode(m.Groups[1].Value) : "";
+                    int characterId = ResolveCharacter(href, names[i]);
+                    candidates.Add((names[i], href, characterId, work.Title, isMovie));
+                }
+            }
+        }
+        if (candidates.Count == 0) return null;
+        static bool OwnPage(string href) => href.Length > 0 && !href.Contains("/guests/", StringComparison.Ordinal);
+
+        // その役で出た量：TV（映画でない作品）の話数 ＋ 映画 1 本を TV の 3 話として数える（MovieEpisodeEquivalent）。
+        // 同じキャラクターの別の名義も 1 つの役として数える。見分けの付かない役は 1。
+        var amountByCharacter = voiceAliases
+            .GroupBy(x => x.Alias.CharacterId)
+            .ToDictionary(x => x.Key, x =>
+                x.Where(v => !_ctx.IsMovieKindSeries(v.Inv.SeriesId))
+                    .Select(v => v.Inv.EpisodeId is int ep ? $"E{ep}" : $"S{v.Inv.SeriesId}").Distinct().Count()
+                + MovieEpisodeEquivalent * x.Where(v => _ctx.IsMovieKindSeries(v.Inv.SeriesId)).Select(v => v.Inv.SeriesId).Distinct().Count());
+        int Amount(int characterId) => characterId != 0 && amountByCharacter.TryGetValue(characterId, out int n) ? n : 1;
+        // 種類の重みを 10 倍した整数（Rank：1 仲間 1.6・2 敵 1.0・3 とりまく人々 0.8・4 個別ページの無い映画の役 0.3）。
+        // 小数で掛けると 3 × 0.8 が 2 × 1.2 より僅かに大きくなるような誤差で同点が崩れるので、整数で数える。
+        int Weight(int rank) => rank switch { 1 => 16, 2 => 10, 3 => 8, _ => 3 };
+
+        // 役の並べ方：
+        //   1. プリキュアの役（プリキュアの台帳にいるか、種別 PRECURE）は何をおいても先（プリキュアの役どうしは出た量の多い役）
+        //   2. 名前のある役を 1 つでも持つ人は、名前のある役の中から選ぶ。名前の無い役（「女性」「街の人々」のようなふつうの言葉の役。
+        //      GenericRoleName）しか無い人は、その中から選ぶ
+        //   3. 点の高い役：点 ＝ 出た量 × 種類の重み（仲間 1.6・敵 1.0・とりまく人々 0.8・個別ページの無い映画の役 0.3）
+        //   4. 点が同じなら、種類の序列（仲間 ＞ 敵 ＞ とりまく人々）→ 候補の並び（担当量の多い作品の、最初にクレジットされた役）
+        var ranked = candidates.Select((c, i) =>
+            {
+                int rank = Rank(c.CharacterId, c.IsMovie, OwnPage(c.Href));
+                int amount = Amount(c.CharacterId);
+                // 名前のある役か：個別ページのあるキャラクターの役（作品の中の種族・手下の名前を含む）か、ふつうの言葉でない役名。
+                bool named = OwnPage(c.Href) || !GenericRoleName.IsGeneric(c.Name);
+                return (c, i, Rank: rank, Precure: IsPrecure(c.CharacterId), Named: named, Amount: amount, Score: amount * Weight(rank));
+            })
+            .OrderBy(x => x.Precure ? 0 : 1)
+            .ThenBy(x => x.Precure || x.Named ? 0 : 1)
+            .ThenByDescending(x => x.Precure ? x.Amount : x.Score)
+            .ThenBy(x => x.Rank)
+            .ThenBy(x => x.i)
+            .First();
+        var pick = ranked.c;
+
+        bool ownPage = OwnPage(pick.Href);
+        string transformName = "", preTransformName = "";
+        if (pick.CharacterId != 0 && _precureTransformNameByCharacter!.TryGetValue(pick.CharacterId, out var t))
+            (transformName, preTransformName) = t;
+        string pickKind = pick.CharacterId != 0 && _characterKindById!.TryGetValue(pick.CharacterId, out var k) ? k : "";
+
+        string shown = transformName.Length == 0 ? pick.Name
             : preTransformName.Length > 0 ? $"{transformName}・{preTransformName}" : transformName;
-        bool isPrecure = transformName.Length > 0;
-        return new TopVoice(shown, isPrecure || ownPage, isPrecure || kind is "PRECURE" or "ALLY", Math.Max(0, characterIds.Count - 1));
+        bool isPrecure = IsPrecure(pick.CharacterId);
+        bool movieMinor = ranked.Rank >= 4;
+        // 説明文で主題歌の歌より先に言う役：プリキュアの役・仲間の役と、映画の個別ページのあるキャラクターの役（映画の大事なゲスト）。
+        // 映画の軽い役（個別ページの無い役）は、TV の役と主題歌の歌より後ろ。
+        return new TopVoice(shown, isPrecure || ownPage,
+            !movieMinor && (isPrecure || pickKind is "PRECURE" or "ALLY" || (pick.IsMovie && ownPage)),
+            Math.Max(0, characterIds.Count - 1), pick.SeriesTitle, movieMinor);
     }
+
+    /// <summary>声の役を選ぶときに、映画 1 本を TV の何話分として数えるか。</summary>
+    private const int MovieEpisodeEquivalent = 3;
 
     /// <summary>声の出演の行のキャラクター名のリンク（<see cref="InvolvementSeriesRow.CharacterNamesHtml"/>）から、リンク先を取り出す。</summary>
     private static readonly System.Text.RegularExpressions.Regex CharacterHrefRegex =

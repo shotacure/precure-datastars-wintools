@@ -383,6 +383,9 @@ public sealed class EntityUrlRegistry
                 }
                 if (!urls.TryGetValue(eid, out var to)) continue;
                 reg._legacyRedirects.Add(new LegacyRedirect($"/{section}/{row.Slug}", to));
+                // 古い名前のページの OGP カード画像（/og/{区分}/{古い名前}.png。SNS や検索に残っている）も、いまの名前の画像へ送る。
+                // 画像の道のりはページの URL の前後の "/" を落として .png を付けたもの（PageRenderer.OgCardRelativePath と同じ形）。
+                reg._legacyRedirects.Add(new LegacyRedirect($"/og/{section}/{row.Slug}.png", $"/og/{to.Trim('/')}.png"));
             }
         }
 

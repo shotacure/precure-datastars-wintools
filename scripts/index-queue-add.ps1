@@ -53,7 +53,9 @@ function ConvertTo-QueueUrl([string]$text) {
     $trimmed = "$text".Trim()
     $uri = $null
     if (-not [Uri]::TryCreate($trimmed, [UriKind]::Absolute, [ref]$uri)) { return $trimmed }
-    return [regex]::Replace($uri.AbsoluteUri, '%[0-9a-fA-F]{2}', { param($m) $m.Value.ToUpperInvariant() })
+    # 人物の URL の括弧（同名の別人を分けた「名前_(役)」）は、デプロイが足す行では %28 %29 の形。括弧のままだと別の行になる。
+    $abs = $uri.AbsoluteUri.Replace('(', '%28').Replace(')', '%29')
+    return [regex]::Replace($abs, '%[0-9a-fA-F]{2}', { param($m) $m.Value.ToUpperInvariant() })
 }
 
 # --- 渡された URL を集める（引数・ファイル・標準入力） ---

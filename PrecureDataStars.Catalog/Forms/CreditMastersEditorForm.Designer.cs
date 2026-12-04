@@ -139,6 +139,7 @@ partial class CreditMastersEditorForm
     private Button btnNewCharacter = null!;
     private Button btnSaveCharacter = null!;
     private Button btnDeleteCharacter = null!;
+    private Button btnCharacterSources = null!;
 
     // ─────────────── 声優キャスティングは専用タブを持たない ───────────────
     // credit_block_entries の CHARACTER_VOICE エントリで一元管理するため、関連 UI 群
@@ -751,7 +752,9 @@ partial class CreditMastersEditorForm
         btnNewCharacter = new Button { Text = "新規",       Location = new Point(620,  18), Size = new Size(140, 28) };
         btnSaveCharacter = new Button { Text = "保存 / 更新", Location = new Point(620,  50), Size = new Size(140, 28) };
         btnDeleteCharacter = new Button { Text = "選択行を削除", Location = new Point(620,  82), Size = new Size(140, 28) };
-        pnl.Controls.AddRange(new Control[] { btnNewCharacter, btnSaveCharacter, btnDeleteCharacter });
+        // プロフィールの出典（entity_sources）の編集ダイアログを開く。
+        btnCharacterSources = new Button { Text = "出典…",       Location = new Point(620, 130), Size = new Size(140, 28) };
+        pnl.Controls.AddRange(new Control[] { btnNewCharacter, btnSaveCharacter, btnDeleteCharacter, btnCharacterSources });
 
         tabCharacters.Controls.Add(pnl);
         tabCharacters.Controls.Add(gridCharacters);

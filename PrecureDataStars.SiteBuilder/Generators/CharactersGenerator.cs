@@ -47,6 +47,10 @@ public sealed class CharactersGenerator
     // キャラクター詳細ページが 100% 上位互換となるよう、本ジェネレータからも引く。
     private readonly PrecuresRepository _precuresRepo;
     private readonly PersonsRepository _personsRepo;
+    /// <summary>プロフィールの出典（よみ・誕生日・学校などに付ける脚注）。</summary>
+    private readonly EntitySourcesRepository _sourcesRepo;
+    /// <summary>character_id → 脚注の並びと本文の番号。<c>GenerateAsync</c> の冒頭で 1 度だけ詰める。</summary>
+    private IReadOnlyDictionary<int, EntitySourceFootnotes> _sourcesByCharacter = new Dictionary<int, EntitySourceFootnotes>();
 
     public CharactersGenerator(
         BuildContext ctx,
@@ -66,6 +70,7 @@ public sealed class CharactersGenerator
         _personAliasesRepo = new PersonAliasesRepository(factory);
         _precuresRepo = new PrecuresRepository(factory);
         _personsRepo = new PersonsRepository(factory);
+        _sourcesRepo = new EntitySourcesRepository(factory);
         _discsRepo = new DiscsRepository(factory);
         _productsRepo = new ProductsRepository(factory);
     }
@@ -94,6 +99,8 @@ public sealed class CharactersGenerator
         // transform_alias_id から character_id を逆引きして「キャラ → 紐付く precure」辞書を組む。
         var allPrecures = (await _precuresRepo.GetAllAsync(includeDeleted: false, ct).ConfigureAwait(false)).ToList();
         var allPersons = (await _personsRepo.GetAllAsync(includeDeleted: false, ct).ConfigureAwait(false)).ToList();
+        // 出典は全件を読み、キャラクターごとの脚注と本文の番号にしておく（詳細ページの組み立ての前に 1 度だけ）。
+        _sourcesByCharacter = EntitySourceFootnotes.ByCharacter(await _sourcesRepo.GetAllAsync(ct).ConfigureAwait(false));
 
         var charactersById = allCharacters.ToDictionary(c => c.CharacterId);
         var aliasesByCharacter = allAliases.GroupBy(a => a.CharacterId).ToDictionary(g => g.Key, g => g.ToList());
@@ -580,6 +587,9 @@ public sealed class CharactersGenerator
             // このキャラが劇伴で声を出した曲（bgm_cue_singers。スキャットなど）。
             BgmCards = BuildCharacterBgmCards(aliasIds),
             PrecureProfile = precureProfile,
+            Sources = _sourcesByCharacter.TryGetValue(character.CharacterId, out var sources)
+                ? sources
+                : EntitySourceFootnotes.Empty,
         };
 
         // MetaDescription を実データから動的構築する。
@@ -1461,6 +1471,8 @@ public sealed class CharactersGenerator
         public IReadOnlyList<CharacterBgmCard> BgmCards { get; set; } = Array.Empty<CharacterBgmCard>();
         /// <summary>PRECURE 種別かつ precures レコードに紐付くキャラのみ詰まる。 それ以外は null（テンプレ側でプリキュア情報セクションごと非表示）。</summary>
         public PrecureProfileView? PrecureProfile { get; set; }
+        /// <summary>プロフィールの出典（ページの一番下の脚注と、よみ・誕生日・学校・学年・組・家業に付ける番号）。部分テンプレ <c>_entity-sources.sbn</c> が読む。</summary>
+        public EntitySourceFootnotes Sources { get; set; } = EntitySourceFootnotes.Empty;
     }
 
     /// <summary>キャラが歌った楽曲カード 1 件（人物詳細の <c>person-song-card</c> マークアップを共用）。</summary>

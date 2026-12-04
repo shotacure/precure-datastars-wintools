@@ -5,6 +5,8 @@
 ### 開発中（次回リリース）
 
 - **サイト：音楽商品の OGP カードから大きな数の行をなくした**（`ProductsGenerator.BuildOgCard`・`OgCardSpec.KeepDenseLayout`〔新規〕・`OgCardFactLine.StartsNewLine`〔新規〕・`OgCardRenderer`）：「初出 n曲」「n枚組」「nトラック」「収録時間」を、発売・品番・価格と同じ小さな字にし、意味のまとまりごとに行を分けて並べる。1 行目は発売・品番・価格・枚組（2 枚以上の盤だけ）、2 行目は初出・トラック数・収録時間（無い項目は詰め、3 つとも無ければ行ごと出さない）、3 行目から作曲者と内訳。どの行も項目の途中では折らず、1 行に入らないときだけ項目の切れ目で次の行へ送る。数の枠が無くなっても、見出しの組みは今までの高密度の組みのまま描く。
+- **サイト・DB・Catalog：プロフィールの出典に、キャラクターと本を使えるようにした**（マイグレーション `v1.22.1_extend_entity_sources_character_book.sql`・`EntitySource`・`EntitySourcesRepository`・`EntitySourceFootnotes`・`_entity-sources.sbn`・`CharactersGenerator`・`characters-detail.sbn`・`EntitySourcesEditorDialog`）：出典の表（`entity_sources`）に、対象のキャラクター（`character_id`）・種類（`source_kind`。Web のページか本）・本のページ（`pages`）・発行日（`published_on`）の列を足し、本の出典では URL と確認日を空にできるようにした。キャラクターの詳細ページに「出典」の欄を出し、よみ・誕生日・学校・学年・組・家業に脚注の番号を付ける。本の出典は「『書名』 出版社（発行日） p.ページ」の形で出す。Catalog のキャラクタータブに「出典…」を足し、出典の編集画面で種類を選べるようにした。
+
 - **道具：配信音源の再確認が 1 要求の時間切れでデプロイ全体を止めないようにした**（`YouTubeDataApiClient.GetVideoDetailsAllowingTimeoutAsync`〔新規〕・`ArtTrackRefreshService`）：時間切れの要求は 5 秒・15 秒の間を置いて 2 回まで問い合わせ直す。それでも時間切れの要求の動画は外さず、DB の値と確認時刻を前のまま残して次の回に確かめ直す（終了コードは 0）。
 - **道具・サイト：外の API への通信が、IPv6 の経路が通っていないときに IPv4 へ移るようにした**（`PrecureDataStars.Data.Net.FallbackHttp`〔新規〕）：宛先の住所を IPv6 と IPv4 で交互に並べ、1 つの住所を 5 秒待ってつながらなければ次へ移る。YouTube Data API（配信音源の再確認・取り込み・探索）、Search Console へのサイトマップの送り直し、IndexNow の送信に当てた。
 - **サイト：名前を変えた人物・キャラクター・企業/団体・ユニットの、旧名の OGP カード画像を、いまの名前の画像へ 301 で転送するようにした**（`EntityUrlRegistry`）：旧名のページは転送していたが、画像（`/og/companies/{旧名}.png` など）は転送表に無く 404 だった。SNS や検索に残った旧名の画像の URL が、いまのカードを返す。

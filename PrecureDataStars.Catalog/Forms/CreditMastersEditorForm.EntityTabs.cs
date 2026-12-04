@@ -497,6 +497,20 @@ public partial class CreditMastersEditorForm
         catch (Exception ex) { this.ShowError(ex); }
     }
 
+    /// <summary>選択中のキャラクターのプロフィールの出典を編集するダイアログを開く。出典はキャラクター本体の列を変えないので、閉じた後の再読み込みはしない。</summary>
+    private void OpenCharacterSourcesEditor()
+    {
+        try
+        {
+            if (gridCharacters.CurrentRow?.DataBoundItem is not Character ch || gridCharacters.SelectedRows.Count == 0)
+            { MessageBox.Show(this, "出典を編集するキャラクターを選択してください。"); return; }
+
+            using var dlg = Dialogs.EntitySourcesEditorDialog.ForCharacter(_entitySourcesRepo, ch.CharacterId, ch.Name);
+            dlg.ShowDialog(this);
+        }
+        catch (Exception ex) { this.ShowError(ex); }
+    }
+
     /// <summary>選択中の団体の関係（親・子・前身・後継）を編集するダイアログを開く。関係は団体本体の列を変えないので、閉じた後の再読み込みはしない。</summary>
     private void OpenCompanyRelationsEditor()
     {

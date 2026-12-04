@@ -1667,10 +1667,11 @@ CREATE TABLE `persons` (
 
 --
 -- Table structure for table `entity_sources`
--- 人物・企業のプロフィール（読み・誕生日など）の出典（1 行 = 1 人物または 1 企業 × 1 ページ）。
--- person_id / company_id のどちらか一方だけを持つ。supports はこの出典で裏付ける項目（本文の脚注の番号を付ける所）、
--- page_title はページの <title> のまま、section_title は情報が載っている欄の見出し、publisher は著作権表記の名前、
--- checked_on はそのページで確かめた日。
+-- 人物・企業・キャラクターのプロフィール（読み・誕生日など）の出典（1 行 = 1 人物・1 企業・1 キャラクターのどれか × 1 ページ）。
+-- person_id / company_id / character_id のどれか 1 つだけを持つ。supports はこの出典で裏付ける項目（本文の脚注の番号を付ける所）。
+-- source_kind は出典の種類。WEB は page_title がページの <title> のまま、section_title は情報が載っている欄の見出し、
+-- publisher は著作権表記の名前、url と checked_on（そのページで確かめた日）が要る。
+-- BOOK は page_title が書名（表紙の題の形）、publisher が出版社、published_on が発行日、pages がページ（サイトでは p. を前に付ける）。
 --
 DROP TABLE IF EXISTS `entity_sources`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -1679,25 +1680,32 @@ CREATE TABLE `entity_sources` (
   `source_id`      int                                                                 NOT NULL AUTO_INCREMENT,
   `person_id`      int                                                                 DEFAULT NULL,
   `company_id`     int                                                                 DEFAULT NULL,
+  `character_id`   int                                                                 DEFAULT NULL,
   `display_order`  smallint unsigned                                                   NOT NULL DEFAULT 0,
-  `supports`       set('KANA','BIRTH','DEATH','FOUNDED','DISSOLVED','MEMBERS')         NOT NULL DEFAULT '' COMMENT 'この出典で裏付ける項目（本文の脚注の番号を付ける所）',
+  `supports`       set('KANA','BIRTH','DEATH','FOUNDED','DISSOLVED','MEMBERS','SCHOOL','SCHOOL_CLASS','FAMILY_BUSINESS') NOT NULL DEFAULT '' COMMENT 'この出典で裏付ける項目（本文の脚注の番号を付ける所）',
+  `source_kind`    enum('WEB','BOOK')                                                  NOT NULL DEFAULT 'WEB' COMMENT '出典の種類（WEB＝Web のページ／BOOK＝本）',
   `page_title`     varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_ja_0900_as_cs_ks NOT NULL COMMENT 'ページタイトル（<title> のまま）',
   `section_title`  varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_ja_0900_as_cs_ks DEFAULT NULL COMMENT '情報が載っている欄の見出し（表記どおり）',
+  `pages`          varchar(32)                                                         DEFAULT NULL COMMENT '本のページ（「34」「34-35」。サイトでは p. を前に付ける）',
   `publisher`      varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_ja_0900_as_cs_ks NOT NULL COMMENT '発行者（著作権表記の名前どおり）',
-  `url`            varchar(1024)                                                       NOT NULL,
-  `checked_on`     date                                                                NOT NULL COMMENT 'そのページで確かめた日',
+  `published_on`   date                                                                DEFAULT NULL COMMENT '本の発行日',
+  `url`            varchar(1024)                                                       DEFAULT NULL COMMENT '開いたページの URL（WEB のとき必須）',
+  `checked_on`     date                                                                DEFAULT NULL COMMENT 'そのページで確かめた日（WEB のとき必須）',
   `notes`          text CHARACTER SET utf8mb4 COLLATE utf8mb4_ja_0900_as_cs_ks,
   `created_at`     timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at`     timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `created_by`     varchar(64) DEFAULT NULL,
   `updated_by`     varchar(64) DEFAULT NULL,
   PRIMARY KEY (`source_id`),
-  KEY `ix_entity_sources_person`  (`person_id`, `display_order`),
-  KEY `ix_entity_sources_company` (`company_id`, `display_order`),
-  CONSTRAINT `fk_entity_sources_person`  FOREIGN KEY (`person_id`)  REFERENCES `persons`   (`person_id`)  ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_entity_sources_company` FOREIGN KEY (`company_id`) REFERENCES `companies` (`company_id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `ck_entity_sources_target`  CHECK ((`person_id` IS NULL) <> (`company_id` IS NULL))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='人物・企業のプロフィールの出典';
+  KEY `ix_entity_sources_person`    (`person_id`, `display_order`),
+  KEY `ix_entity_sources_company`   (`company_id`, `display_order`),
+  KEY `ix_entity_sources_character` (`character_id`, `display_order`),
+  CONSTRAINT `fk_entity_sources_person`    FOREIGN KEY (`person_id`)    REFERENCES `persons`    (`person_id`)    ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_entity_sources_company`   FOREIGN KEY (`company_id`)   REFERENCES `companies`  (`company_id`)   ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_entity_sources_character` FOREIGN KEY (`character_id`) REFERENCES `characters` (`character_id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_entity_sources_target`    CHECK (((`person_id` IS NOT NULL) + (`company_id` IS NOT NULL) + (`character_id` IS NOT NULL)) = 1),
+  CONSTRAINT `ck_entity_sources_web`       CHECK ((`source_kind` <> 'WEB') OR (`url` IS NOT NULL AND `checked_on` IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='人物・企業・キャラクターのプロフィールの出典（Web のページ・本）';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --

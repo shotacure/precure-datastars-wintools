@@ -71,7 +71,7 @@ public partial class CreditMastersEditorForm : Form
     private readonly PersonNotableWorksRepository _personNotableWorksRepo;
     // 人物の役職履歴（人物タブの「役職履歴…」ダイアログで編集）
     private readonly PersonPositionsRepository _personPositionsRepo;
-    // 人物・企業のプロフィールの出典（人物タブ・団体タブの「出典…」ダイアログで編集）
+    // 人物・企業・キャラクターのプロフィールの出典（人物タブ・団体タブ・キャラクタータブの「出典…」ダイアログで編集）
     private readonly EntitySourcesRepository _entitySourcesRepo;
     // 役職どうしの関連（段階・並列）（役職タブの「関連…」ダイアログで編集）
     private readonly RoleRelationsRepository _roleRelationsRepo;
@@ -116,7 +116,7 @@ public partial class CreditMastersEditorForm : Form
         RoleRelationsRepository roleRelationsRepo,
         // 人物の役職履歴
         PersonPositionsRepository personPositionsRepo,
-        // 人物・企業のプロフィールの出典
+        // 人物・企業・キャラクターのプロフィールの出典
         EntitySourcesRepository entitySourcesRepo,
         // エピソード主題歌タブのサイズ選択欄の候補
         SongSizeVariantsRepository songSizeVariantsRepo)
@@ -159,7 +159,7 @@ public partial class CreditMastersEditorForm : Form
         // 人物の役職履歴
         _personPositionsRepo = personPositionsRepo ?? throw new ArgumentNullException(nameof(personPositionsRepo));
 
-        // 人物・企業のプロフィールの出典
+        // 人物・企業・キャラクターのプロフィールの出典
         _entitySourcesRepo = entitySourcesRepo ?? throw new ArgumentNullException(nameof(entitySourcesRepo));
 
         // 役職どうしの関連（段階・並列）
@@ -229,6 +229,7 @@ public partial class CreditMastersEditorForm : Form
         btnNewCharacter.Click += (_, __) => ClearCharacterForm();
         btnSaveCharacter.Click += async (_, __) => await SaveCharacterAsync();
         btnDeleteCharacter.Click += async (_, __) => await DeleteCharacterAsync();
+        btnCharacterSources.Click += (_, __) => OpenCharacterSourcesEditor();
 
         // 声優キャスティング関連のクリック結線（cboVcCharacter / numVcPersonId /
         // 代わりに WirePrecureTabsEvents() でプリキュア系 3 タブのイベントをまとめて結線する

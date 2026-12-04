@@ -2,11 +2,13 @@ namespace PrecureDataStars.Data.Models;
 
 /// <summary>
 /// entity_sources テーブルに対応するエンティティモデル（PK: source_id）。
-/// 人物または企業のプロフィール（読み・誕生日など）の出典 1 件（1 対象 × 1 ページ）。
-/// <see cref="PersonId"/> と <see cref="CompanyId"/> のどちらか一方だけを持つ。
-/// ページタイトル・見出し・発行者はどれもページの表記を一字一句そのまま持つ。
-/// サイトの人物・企業の詳細ページでは、<see cref="Supports"/> の項目に脚注の番号を付け、ページの一番下の脚注に
-/// ページタイトル・見出し・発行者・URL・確認日を出す。
+/// 人物・企業・キャラクターのプロフィール（読み・誕生日など）の出典 1 件（1 対象 × 1 ページ）。
+/// <see cref="PersonId"/>・<see cref="CompanyId"/>・<see cref="CharacterId"/> のどれか 1 つだけを持つ。
+/// 出典の種類（<see cref="SourceKind"/>）は Web のページか本（<see cref="EntitySourceKinds"/>）。
+/// Web のページは、ページタイトル・見出し・発行者をページの表記を一字一句そのまま持ち、URL と確認日を持つ。
+/// 本は、<see cref="PageTitle"/> に書名（表紙の題の形）、<see cref="Publisher"/> に出版社、
+/// <see cref="PublishedOn"/> に発行日、<see cref="Pages"/> にページを持つ（URL と確認日は空でよい）。
+/// サイトの人物・企業・キャラクターの詳細ページでは、<see cref="Supports"/> の項目に脚注の番号を付け、ページの一番下の脚注に出典を出す。
 /// </summary>
 public sealed class EntitySource
 {
@@ -16,8 +18,11 @@ public sealed class EntitySource
     /// <summary>対象の人物（企業の出典なら null）。</summary>
     public int? PersonId { get; set; }
 
-    /// <summary>対象の企業（人物の出典なら null）。</summary>
+    /// <summary>対象の企業（人物・キャラクターの出典なら null）。</summary>
     public int? CompanyId { get; set; }
+
+    /// <summary>対象のキャラクター（人物・企業の出典なら null）。</summary>
+    public int? CharacterId { get; set; }
 
     /// <summary>対象ごとの並び順（小さい順。同じなら source_id 順）。脚注の番号の順になる。</summary>
     public int DisplayOrder { get; set; }
@@ -25,20 +30,32 @@ public sealed class EntitySource
     /// <summary>この出典で裏付ける項目（<see cref="EntitySourceFields"/> の値をカンマでつないだもの。MySQL の SET 型）。空なら本文に番号を付けない。</summary>
     public string Supports { get; set; } = "";
 
-    /// <summary>ページタイトル（ページの &lt;title&gt; を一字一句そのまま）。</summary>
+    /// <summary>出典の種類（<see cref="EntitySourceKinds"/> の値。WEB＝Web のページ／BOOK＝本）。</summary>
+    public string SourceKind { get; set; } = EntitySourceKinds.Web;
+
+    /// <summary>ページタイトル（ページの &lt;title&gt; を一字一句そのまま）。本なら書名（表紙の題の形）。</summary>
     public string PageTitle { get; set; } = "";
 
     /// <summary>情報が載っている欄の見出し（ページの表記どおり）。無ければ null。</summary>
     public string? SectionTitle { get; set; }
 
-    /// <summary>発行者（ページの著作権表記の名前どおり）。</summary>
+    /// <summary>本のページ（「34」「34-35」。サイトでは「p.」を前に付けて出す）。Web のページなら null。</summary>
+    public string? Pages { get; set; }
+
+    /// <summary>発行者（ページの著作権表記の名前どおり）。本なら出版社。</summary>
     public string Publisher { get; set; } = "";
 
-    /// <summary>開いたページの URL（見出しへの # 付きでもよい）。</summary>
-    public string Url { get; set; } = "";
+    /// <summary>本の発行日。Web のページなら null。</summary>
+    public DateTime? PublishedOn { get; set; }
 
-    /// <summary>そのページで確かめた日。</summary>
-    public DateTime CheckedOn { get; set; }
+    /// <summary>開いたページの URL（見出しへの # 付きでもよい）。Web のページでは必須、本なら null。</summary>
+    public string? Url { get; set; }
+
+    /// <summary>そのページで確かめた日。Web のページでは必須、本なら null。</summary>
+    public DateTime? CheckedOn { get; set; }
+
+    /// <summary>本の出典か。</summary>
+    public bool IsBook => SourceKind == EntitySourceKinds.Book;
 
     /// <summary>備考（内部用。サイトには出さない）。</summary>
     public string? Notes { get; set; }
@@ -72,6 +89,12 @@ public static class EntitySourceFields
     public const string Dissolved = "DISSOLVED";
     /// <summary>メンバー（企業）。「所属としてクレジットされた方々」の見出し。</summary>
     public const string Members = "MEMBERS";
+    /// <summary>学校（キャラクター。プリキュア情報の欄）。</summary>
+    public const string School = "SCHOOL";
+    /// <summary>学年・組（キャラクター。プリキュア情報の欄）。</summary>
+    public const string SchoolClass = "SCHOOL_CLASS";
+    /// <summary>家業（キャラクター。プリキュア情報の欄）。</summary>
+    public const string FamilyBusiness = "FAMILY_BUSINESS";
 
     /// <summary>人物の出典で選べる項目（コード, 表示名）。</summary>
     public static readonly IReadOnlyList<(string Code, string Label)> ForPerson = new[]
@@ -84,4 +107,19 @@ public static class EntitySourceFields
     {
         (Kana, "読み"), (Founded, "設立"), (Dissolved, "解散"), (Members, "メンバー"),
     };
+
+    /// <summary>キャラクターの出典で選べる項目（コード, 表示名）。学校・学年・組・家業はプリキュアの台帳の欄。</summary>
+    public static readonly IReadOnlyList<(string Code, string Label)> ForCharacter = new[]
+    {
+        (Kana, "読み"), (Birth, "誕生日"), (School, "学校"), (SchoolClass, "学年・組"), (FamilyBusiness, "家業"),
+    };
+}
+
+/// <summary>出典の種類（<c>entity_sources.source_kind</c> の値）。</summary>
+public static class EntitySourceKinds
+{
+    /// <summary>Web のページ（ページタイトル・発行者・URL・確認日）。</summary>
+    public const string Web = "WEB";
+    /// <summary>本（書名・出版社・発行日・ページ）。</summary>
+    public const string Book = "BOOK";
 }

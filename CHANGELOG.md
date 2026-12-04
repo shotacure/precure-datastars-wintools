@@ -4,6 +4,7 @@
 
 ### 開発中（次回リリース）
 
+- **サイト：コラムの一覧で、日付（`date`）の無い原稿を一番上にまとめて出すようにした**（`ArticlesGenerator`）：日付の無い原稿どうしは記事の URL の名前（slug）の順に並べる。今までは日付の無い原稿が一覧の一番下に並んでいた。日付のある原稿の並びと、記事のページの前後の記事は変わらない。本番の一覧には下書きを出さないので、日付の無い原稿が一番上に並ぶのは、下書きでないときに限る。
 - **サイト：音楽商品の OGP カードで、題を語の切れ目で折り、長い題を「…」で切らずに全部出すようにした**（`OgCardSpec.TitleBreakAtSpaces`〔新規〕・`OgCardSpec.TitleOverflowMaxLines`〔新規〕・`OgCardRenderer.FitTitle`・`OgCardRenderer.WrapTitleAtSpaces`〔新規〕・`ProductsGenerator.BuildOgCard`）：題は空白で区切ったかたまりを行へ順に積み、1 かたまりが 1 行に入らないときだけその中で折る（今までは「オリジナル・｜サウンドトラック」のように語の途中でも折っていた）。いちばん小さい字でも 2 行に入らない題は、今まで「…」で切っていた。そうした題はいちばん小さい字のまま 4 行まで折り、下の行をその分下げる。
 - **サイト：音楽商品の OGP カードから大きな数の行をなくした**（`ProductsGenerator.BuildOgCard`・`OgCardSpec.KeepDenseLayout`〔新規〕・`OgCardFactLine.StartsNewLine`〔新規〕・`OgCardRenderer`）：「初出 n曲」「n枚組」「nトラック」「収録時間」を、発売・品番・価格と同じ小さな字にし、意味のまとまりごとに行を分けて並べる。1 行目は発売・品番・価格・枚組（2 枚以上の盤だけ）、2 行目は初出・トラック数・収録時間（無い項目は詰め、3 つとも無ければ行ごと出さない）、3 行目から作曲者と内訳。どの行も項目の途中では折らず、1 行に入らないときだけ項目の切れ目で次の行へ送る。数の枠が無くなっても、見出しの組みは今までの高密度の組みのまま描く。
 - **サイト・DB・Catalog：プロフィールの出典に、キャラクターと本を使えるようにした**（マイグレーション `v1.22.1_extend_entity_sources_character_book.sql`・`EntitySource`・`EntitySourcesRepository`・`EntitySourceFootnotes`・`_entity-sources.sbn`・`CharactersGenerator`・`characters-detail.sbn`・`EntitySourcesEditorDialog`）：出典の表（`entity_sources`）に、対象のキャラクター（`character_id`）・種類（`source_kind`。Web のページか本）・本のページ（`pages`）・発行日（`published_on`）の列を足し、本の出典では URL と確認日を空にできるようにした。キャラクターの詳細ページに「出典」の欄を出し、よみ・誕生日・学校・学年・組・家業に脚注の番号を付ける。本の出典は「『書名』 出版社（発行日） p.ページ」の形で出す。Catalog のキャラクタータブに「出典…」を足し、出典の編集画面で種類を選べるようにした。

@@ -120,12 +120,18 @@ public sealed class ArticlesGenerator
             CopyAssets(a);
         }
 
-        // 一覧ページ。公開日時と最終更新日のうち新しいほう（Article.LastActiveAt）の降順に並べ、
+        // 一覧ページ。日付（date）の無い原稿を一番上にまとめ、その中は slug の昇順に並べる
+        // （テストビルドで、日付を決めていない書きかけの原稿がすぐ目に入るように）。
+        // 日付のある原稿は、公開日時と最終更新日のうち新しいほう（Article.LastActiveAt）の降順に並べ、
         // 公開後に書き直した記事を上へ上げる。同じ日時は公開日時の降順、それも同じなら slug の昇順。
         // 記事のページの前後の記事は、上の公開順のまま（書き直すたびに前後が入れ替わらないように）。
         var floated = articles.ToList();
         floated.Sort((a, b) =>
         {
+            bool aUndated = a.Date == DateTime.MinValue;
+            bool bUndated = b.Date == DateTime.MinValue;
+            if (aUndated != bUndated) return aUndated ? -1 : 1;
+            if (aUndated) return string.CompareOrdinal(a.Slug, b.Slug);
             int cmp = b.LastActiveAt.CompareTo(a.LastActiveAt);
             if (cmp == 0) cmp = b.Date.CompareTo(a.Date);
             return cmp != 0 ? cmp : string.CompareOrdinal(a.Slug, b.Slug);

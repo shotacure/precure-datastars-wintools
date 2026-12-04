@@ -963,7 +963,7 @@ public sealed partial class OgCardRenderer : IDisposable
         // 数も帯も持たないカード（エピソードなど）は見出しと事実行だけなので、見出しを大きく組み、
         // 右上の透かしに重ならない高さから始める。
         // ヒーロー調（ホーム）は数を持たなくても疎の組みには回さない（前置き・見出し・特徴の言葉の順で組む）。
-        bool sparse = !spec.HeroVoice && spec.Badges.Count == 0 && spec.Bar.Count == 0;
+        bool sparse = !spec.HeroVoice && !spec.KeepDenseLayout && spec.Badges.Count == 0 && spec.Bar.Count == 0;
         if (sparse) return DrawSparseBody(canvas, paint, spec, contentWidth, watermarkBottom, titleTypeface);
 
         // ヒーロー調と帯グラフを持つカードは決まった大きさで描く（ヒーロー調は数の大きさを固定の率で決め、帯は余白を自分で使う）。
@@ -1683,9 +1683,9 @@ public sealed partial class OgCardRenderer : IDisposable
             float firstTokenWidth = atomic ? valueWidth : (tokens.Count > 0 ? RunWidth(tokens[0]) : 0f);
 
             // 1 行に入らない長い項目（文章を除く）は行頭から始め、項目の中で折るときは値の始まり（ラベルの幅）へ字下げする。
-            // 直前の項目を中で折ったときも、この項目は次の行の頭から始める（折った項目と同じ行に並べない）。
+            // 直前の項目を中で折ったときと、行の頭から始める印（StartsNewLine）のある項目も、次の行の頭から始める。
             float hang = atomic || prose ? 0f : labelWidth;
-            if ((!atomic && !prose || previousWrapped) && used > 0f)
+            if ((!atomic && !prose || previousWrapped || fact.StartsNewLine) && used > 0f)
             {
                 if (!NewLine()) { truncated = true; break; }
             }

@@ -1015,29 +1015,35 @@ public sealed class ProductsGenerator
     }
     /// <summary>
     /// 商品詳細ページの OGP カードを組み立てる。
-    /// 「商品種別 → 商品名 → 量のバッジ（枚数・トラック数・収録時間・初出の曲数）→ 発売日・品番・価格 → 作曲者・収録内容の内訳」の順に置き、
+    /// 「商品種別 → 商品名 → 発売日・品番・価格・枚組・初出の曲数・トラック数・収録時間 → 作曲者・収録内容の内訳」の順に置き、
     /// 右上の透かしに所属作品（1 枚目のディスクの作品）を出す。
-    /// バッジは数の大小を語れるものだけに絞る。品番は識別子であって量ではないので、
-    /// 数字を大きく見せる枠には入れず 1 行の様式で置く。発売日は右上を透かしに譲るので同じ行に並べる。
+    /// 盤の数（枚組・初出の曲数・トラック数・収録時間）は誇る数ではないので、大きな数の枠（バッジ）には入れず、
+    /// 発売日・品番・価格と同じ小さな字の流し込みで、意味のまとまりごとに行を分けて並べる
+    /// （1 行目＝商品の情報〔発売・品番・価格・枚組〕、2 行目＝中身の量〔初出・トラック数・収録時間〕、3 行目から作曲者・内訳）。
+    /// どの行も項目の途中では折らず、1 行に収まらないときだけ項目の切れ目で次の行へ送る。
+    /// 発売日は右上を透かしに譲るので同じ行に並べる。
     /// 曲目はカードの面積では数行しか入らず「何が入っている盤か」を語れないので、代わりに
     /// 作曲者（劇伴の盤）と、歌・カラオケ・劇伴・ドラマの曲数の内訳で中身を示す。歌い手は載せない。
     /// レーベル・販売元は商品ページを開けば済む情報なのでカードには載せない。
     /// </summary>
     private static OgCardSpec BuildOgCard(ProductView product, int totalTracks, IReadOnlyList<DiscView> discs, (IReadOnlyList<OgCardFactLine> Facts, int FirstReleaseCount) content)
     {
-        // 数として見せるのは「量」だけ。「2枚組」「10トラック」「41分51秒」は値だけで意味が通るので項目名を付けない。
-        // 「初出 n曲」はこの盤で初めて世に出た曲（歌・劇伴）の数。コレクター目線で盤の価値を語る、どの盤にも共通の数。
-        var badges = new List<OgCardBadge>();
-        if (content.FirstReleaseCount > 0) badges.Add(new OgCardBadge("初出", $"{content.FirstReleaseCount}曲"));
-        if (product.DiscCount > 1) badges.Add(new OgCardBadge("", $"{product.DiscCount}枚組"));
-        if (totalTracks > 0) badges.Add(new OgCardBadge("", $"{totalTracks}トラック"));
-        if (!string.IsNullOrWhiteSpace(product.TotalLengthLabel)) badges.Add(new OgCardBadge("", product.TotalLengthLabel));
-
         var facts = new List<OgCardFactLine>();
         if (!string.IsNullOrWhiteSpace(product.ReleaseDate)) facts.Add(new OgCardFactLine("発売", product.ReleaseDate));
         if (!string.IsNullOrWhiteSpace(product.ProductCatalogNo)) facts.Add(new OgCardFactLine("品番", product.ProductCatalogNo));
         if (!string.IsNullOrWhiteSpace(product.PriceIncTax)) facts.Add(new OgCardFactLine("価格", $"{product.PriceIncTax}円（税込）"));
-        facts.AddRange(content.Facts);
+        // 「2枚組」「10トラック」「41分51秒」は値だけで意味が通るので項目名を付けない。枚組は 2 枚以上の盤だけに出す。
+        if (product.DiscCount > 1) facts.Add(new OgCardFactLine("", $"{product.DiscCount}枚組"));
+
+        // 2 行目は中身の量。「初出 n曲」はこの盤で初めて世に出た曲（歌・劇伴）の数。無い項目は詰め、3 つとも無ければ行ごと出さない。
+        var amounts = new List<OgCardFactLine>();
+        if (content.FirstReleaseCount > 0) amounts.Add(new OgCardFactLine("初出", $"{content.FirstReleaseCount}曲"));
+        if (totalTracks > 0) amounts.Add(new OgCardFactLine("", $"{totalTracks}トラック"));
+        if (!string.IsNullOrWhiteSpace(product.TotalLengthLabel)) amounts.Add(new OgCardFactLine("", product.TotalLengthLabel));
+        AddGroupOnNewLine(facts, amounts);
+
+        // 3 行目から作曲者・内訳（上の並びに続けず、行の頭から始める）。
+        AddGroupOnNewLine(facts, content.Facts);
 
         // 透かしは所属作品（1 枚目のディスクの作品。合同盤はディスクごとに作品が違うが、代表として先頭を採る）。
         string seriesTitle = discs.Select(d => d.SeriesTitle).FirstOrDefault(t => !string.IsNullOrWhiteSpace(t)) ?? "";
@@ -1048,9 +1054,19 @@ public sealed class ProductsGenerator
         {
             BandColorHex = OgCardColors.Music,
             Watermark = seriesTitle,
-            Badges = badges,
+            // 数の枠が無くても、見出しは所属の下に置く組み（2 行に折れるなら折る）のままにする。
+            KeepDenseLayout = true,
             InlineFacts = facts
         };
+    }
+
+    /// <summary>
+    /// 事実行のまとまりを足す。前に項目があれば、まとまりの最初の項目を行の頭から始める（<see cref="OgCardFactLine.StartsNewLine"/>）。
+    /// </summary>
+    private static void AddGroupOnNewLine(List<OgCardFactLine> facts, IReadOnlyList<OgCardFactLine> group)
+    {
+        for (int i = 0; i < group.Count; i++)
+            facts.Add(i == 0 && facts.Count > 0 ? group[i] with { StartsNewLine = true } : group[i]);
     }
 
     /// <summary>録音 ID → その録音（歌入り）を最初に収録した商品の品番。<see cref="BuildFirstReleaseIndex"/> で確定。</summary>

@@ -69,6 +69,13 @@ public sealed record OgCardSpec(
     public bool HeroVoice { get; init; }
 
     /// <summary>
+    /// 数（<see cref="Badges"/>）も帯も無くても、高密度の組み（所属 → 識別子 → 見出し＋罫 → 事実行）で描くか。
+    /// false なら、数も帯も無いカードは疎の組み（見出しを透かしの下から大きく組む。エピソードなど）に回る。
+    /// 音楽商品のカードは盤の数を事実行に置くので、数が無くても見出しの組みを変えないよう true にする。
+    /// </summary>
+    public bool KeepDenseLayout { get; init; }
+
+    /// <summary>
     /// ヒーロー調のカードで、見出しのすぐ下（罫の上）に小さく添える言葉（タグライン）。1 行で組む。
     /// <see cref="StatementFontFamily"/> の書体（無ければ透かしの書体）を立てたまま濃ピンクで描く。
     /// </summary>
@@ -346,6 +353,12 @@ public sealed record OgCardFactLine(string Label, string Text)
     /// （<see cref="OgRolePalette"/> 参照）。
     /// </summary>
     public string LabelColorHex { get; init; } = "";
+
+    /// <summary>
+    /// 流し込みの事実行（<see cref="OgCardSpec.InlineFacts"/>）で、この項目を前の項目と同じ行に続けず、行の頭から始めるか。
+    /// 音楽商品のカードの「音楽」「内訳」のように、前の並び（発売・品番・価格・盤の数）と段を分けたい項目に使う。
+    /// </summary>
+    public bool StartsNewLine { get; init; }
 
     /// <summary>
     /// 項目名を色の異なる断片に分けて描くための指定。

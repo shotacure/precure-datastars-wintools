@@ -62,7 +62,8 @@ public sealed class IndexNowService
 
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+            // 宛先の住所を 1 つずつ試し、IPv6 の経路が通っていなくても IPv4 へ移る（FallbackHttp）。
+            using var http = PrecureDataStars.Data.Net.FallbackHttp.CreateClient(TimeSpan.FromSeconds(60));
             using var res = await http.PostAsJsonAsync(Endpoint, body, ct).ConfigureAwait(false);
             // 200（受け付けた）と 202（受け付けたが、鍵の確かめはこれから）が成功。
             if ((int)res.StatusCode is 200 or 202)

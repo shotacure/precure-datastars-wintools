@@ -23,7 +23,7 @@ namespace PrecureDataStars.ArtTrackRefresh;
 /// </code>
 /// <c>--dry-run</c> は DB へ書かずに結果だけを表示する。<c>--allow-mass-removal</c> は、消えた動画が
 /// 多すぎて止まったときに、中身を確かめたうえで書き込みを通すためのもの。
-/// 終了コード: 0 = 正常 / 1 = 実行時エラー・消えた動画が多すぎて止めた / 2 = 引数・設定の誤り。
+/// 終了コード: 0 = 正常（時間切れで確かめられなかった動画が残っても 0） / 1 = 実行時エラー・消えた動画が多すぎて止めた / 2 = 引数・設定の誤り。
 /// </remarks>
 internal static class Program
 {
@@ -92,6 +92,9 @@ internal static class Program
         // 1 回目の応答に無かった動画は、もう一度問い合わせてから消すかを決める。返ってきた分は消していない。
         if (result.RecheckedVideoCount > 0)
             Console.WriteLine($"  1 回目の応答に無かった動画 {result.RecheckedVideoCount} 件をもう一度問い合わせ、{result.RecoveredVideoCount} 件は返ってきたので消していません。");
+        // 問い合わせ直しても時間切れだった分は、消さずに前の値のまま残す（次の回に確かめ直す）。止めずに続ける。
+        if (result.UncheckedVideoCount > 0)
+            Console.WriteLine($"  時間切れで確かめられなかった動画 {result.UncheckedVideoCount} 件（トラック {result.UncheckedTrackCount} 件）は、前の値のまま残しました。次の回に確かめ直します。");
 
         foreach (var group in result.Changes.GroupBy(c => c.Kind).OrderBy(g => g.Key))
         {

@@ -17,7 +17,9 @@ namespace PrecureDataStars.Catalog.Common.Services;
 ///   <item><see cref="GetPlaylistItemsAsync"/>：アルバムのプレイリストを全件展開する（50 件 1 ユニット）。</item>
 ///   <item><see cref="GetPlaylistHeadAsync"/>：プレイリストの先頭の 1 ページだけを読む（1 回 1 ユニット）。
 ///     チャンネルのアップロードの再生リスト（<c>UU...</c>）は新しい順に並ぶので、新着を見るのに使う。</item>
-///   <item><see cref="GetVideoDetailsAsync"/>：動画の埋め込み可否・地域制限・再生時間・題・概要欄・公開時刻を取得する（50 件 1 ユニット）。</item>
+///   <item><see cref="GetVideoDetailsAsync"/>：動画の埋め込み可否・地域制限・再生時間・題・概要欄・公開時刻を取得する（50 件 1 ユニット）。
+///     時間切れの要求は間を置いて 2 回まで問い合わせ直す。定期の再確認は
+///     <see cref="GetVideoDetailsAllowingTimeoutAsync"/> で、それでも取れなかった分を例外にせず受け取る。</item>
 ///   <item><see cref="SearchVideoIdsAsync"/>：動画を検索する（1 ページ 100 ユニット）。発売後のアートトラックを探す
 ///     ArtTrackDetect だけが使う。</item>
 /// </list>
@@ -45,6 +47,12 @@ public sealed class YouTubeDataApiClient : IDisposable
     /// </summary>
     private const int VideoDetailsConcurrency = 8;
 
+    /// <summary>
+    /// <see cref="GetVideoDetailsAsync"/> の 1 要求が時間切れ（<see cref="HttpClient.Timeout"/>）になったときに、
+    /// 問い合わせ直す前に置く間。要素の数が問い合わせ直す回数（2 回）。数百件のうち 1 要求だけが一時的に詰まることがあるため。
+    /// </summary>
+    private static readonly TimeSpan[] TimeoutRetryDelays = { TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15) };
+
     private readonly HttpClient _http;
     private readonly string _apiKey;
 
@@ -56,7 +64,8 @@ public sealed class YouTubeDataApiClient : IDisposable
             throw new ArgumentException("YouTube Data API のキーが設定されていません。", nameof(apiKey));
 
         _apiKey = apiKey;
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        // 宛先の住所を 1 つずつ試し、IPv6 の経路が通っていなくても IPv4 へ移る（FallbackHttp）。
+        _http = PrecureDataStars.Data.Net.FallbackHttp.CreateClient(TimeSpan.FromSeconds(30));
     }
 
     /// <summary>プレイリストの収録動画を並び順のまま全件取得する。 ページングは内部で処理し、position 昇順に整列して返す。 複数枚組のアルバムは YouTube 側で 1 本のプレイリストに平坦化されているため、 返る並びがそのままディスク 1 枚目から順の通し並びになる。</summary>
@@ -131,22 +140,78 @@ public sealed class YouTubeDataApiClient : IDisposable
     /// <param name="ct">キャンセルトークン。</param>
     public async Task<IReadOnlyDictionary<string, YouTubeVideoDetail>> GetVideoDetailsAsync(
         IEnumerable<string> videoIds, CancellationToken ct = default)
+        => (await GetVideoDetailsCoreAsync(videoIds, tolerateTimeout: false, ct).ConfigureAwait(false)).Details;
+
+    /// <summary>
+    /// <see cref="GetVideoDetailsAsync"/> と同じ問い合わせをし、問い合わせ直しても時間切れのままだった要求の動画 ID を、
+    /// 例外にせず「確かめられなかった動画」として返す。定期の再確認が、一時的な詰まりで全体を止めないために使う。
+    /// 確かめられなかった動画は <see cref="YouTubeVideoDetailsResult.Details"/> に現れないので、呼び出し側は
+    /// 応答に無かった（削除・非公開の）動画と取り違えないよう <see cref="YouTubeVideoDetailsResult.UncheckedIds"/> で見分ける。
+    /// </summary>
+    /// <param name="videoIds">対象の動画 ID。</param>
+    /// <param name="ct">キャンセルトークン。</param>
+    public Task<YouTubeVideoDetailsResult> GetVideoDetailsAllowingTimeoutAsync(
+        IEnumerable<string> videoIds, CancellationToken ct = default)
+        => GetVideoDetailsCoreAsync(videoIds, tolerateTimeout: true, ct);
+
+    /// <summary>
+    /// 50 件ずつに分けて <see cref="VideoDetailsConcurrency"/> 本まで同時に問い合わせ、結果を 1 つの表にまとめる。
+    /// 時間切れの要求は <see cref="TimeoutRetryDelays"/> の間を置いて問い合わせ直し、それでも時間切れなら、
+    /// <paramref name="tolerateTimeout"/> が true のときはその要求の動画 ID を確かめられなかった動画に回し、false のときは例外を投げる。
+    /// </summary>
+    private async Task<YouTubeVideoDetailsResult> GetVideoDetailsCoreAsync(
+        IEnumerable<string> videoIds, bool tolerateTimeout, CancellationToken ct)
     {
         var distinct = videoIds.Where(id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.Ordinal).ToList();
         var chunks = distinct.Chunk(PageSize).ToList();
-        var partials = new IReadOnlyList<KeyValuePair<string, YouTubeVideoDetail>>[chunks.Count];
+        var partials = new IReadOnlyList<KeyValuePair<string, YouTubeVideoDetail>>?[chunks.Count];
 
         await Parallel.ForEachAsync(
             Enumerable.Range(0, chunks.Count),
             new ParallelOptions { MaxDegreeOfParallelism = VideoDetailsConcurrency, CancellationToken = ct },
-            async (i, token) => partials[i] = await GetVideoDetailsChunkAsync(chunks[i], token).ConfigureAwait(false))
+            async (i, token) => partials[i] = await GetVideoDetailsChunkWithRetryAsync(chunks[i], tolerateTimeout, token).ConfigureAwait(false))
             .ConfigureAwait(false);
 
         // 要求ごとの結果を、分割した順に 1 つの表へまとめる（同じ ID は後の要求の値で上書き。distinct 済みなので重ならない）。
         var map = new Dictionary<string, YouTubeVideoDetail>(StringComparer.Ordinal);
-        foreach (var part in partials)
+        var uncheckedIds = new List<string>();
+        for (int i = 0; i < chunks.Count; i++)
+        {
+            if (partials[i] is not { } part)
+            {
+                uncheckedIds.AddRange(chunks[i]);
+                continue;
+            }
             foreach (var (id, detail) in part) map[id] = detail;
-        return map;
+        }
+        return new YouTubeVideoDetailsResult(map, uncheckedIds);
+    }
+
+    /// <summary>
+    /// 1 要求ぶんを問い合わせる。時間切れなら <see cref="TimeoutRetryDelays"/> の間を置いて問い合わせ直し、
+    /// それでも時間切れなら、<paramref name="tolerateTimeout"/> が true のときは null を返し、false のときは例外をそのまま投げる。
+    /// 呼び出し側の取り消し（<paramref name="ct"/>）による中断は問い合わせ直さない。
+    /// </summary>
+    private async Task<IReadOnlyList<KeyValuePair<string, YouTubeVideoDetail>>?> GetVideoDetailsChunkWithRetryAsync(
+        string[] chunk, bool tolerateTimeout, CancellationToken ct)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return await GetVideoDetailsChunkAsync(chunk, ct).ConfigureAwait(false);
+            }
+            catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+            {
+                // HttpClient.Timeout による打ち切りは TaskCanceledException で届く（呼び出し側の取り消しとは ct で見分ける）。
+                if (attempt >= TimeoutRetryDelays.Length)
+                {
+                    if (tolerateTimeout) return null;
+                    throw;
+                }
+                await Task.Delay(TimeoutRetryDelays[attempt], ct).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary><see cref="GetVideoDetailsAsync"/> の 1 要求ぶん（50 件まで）を問い合わせ、応答に含まれた動画の詳細を返す。</summary>
@@ -327,6 +392,14 @@ public sealed class YouTubePlaylistVideo
 /// <param name="VideoIds">見つかった動画 ID（検索の順、重なりなし）。</param>
 /// <param name="PagesRead">読んだページ数（1 ページ <see cref="YouTubeDataApiClient.SearchPageUnits"/> ユニット）。</param>
 public sealed record YouTubeSearchResult(IReadOnlyList<string> VideoIds, int PagesRead);
+
+/// <summary>
+/// <see cref="YouTubeDataApiClient.GetVideoDetailsAllowingTimeoutAsync"/> の結果。
+/// <see cref="Details"/> は応答に含まれた動画の詳細、<see cref="UncheckedIds"/> は問い合わせ直しても時間切れで
+/// 確かめられなかった動画 ID（応答に無かった動画とは別。消えたかどうかは分からない）。
+/// </summary>
+public sealed record YouTubeVideoDetailsResult(
+    IReadOnlyDictionary<string, YouTubeVideoDetail> Details, IReadOnlyList<string> UncheckedIds);
 
 /// <summary>動画 1 件の付随情報（埋め込み可否・再生時間・地域制限・題・概要欄・公開時刻）。</summary>
 public sealed class YouTubeVideoDetail

@@ -22,6 +22,8 @@ namespace PrecureDataStars.Catalog.Common.Services;
 ///         <see cref="ArtTrackPlayability.Ok"/>）には触れない。</item>
 ///   <item>応答に無い動画（削除・非公開）：動画 ID ごと消す。ただし公開中の動画が 1 回の応答から一時的に
 ///         抜けることがあるので、応答に無かった動画だけをその場でもう一度問い合わせ、2 回とも無かったものだけを消す。</item>
+///   <item>時間切れで確かめられなかった動画（問い合わせ直しても時間切れだった要求の分）：消さず、DB の値と確認時刻を
+///         前のまま残す。次の回に確かめ直す。再確認は本番デプロイの前に流すので、1 要求の詰まりで全体を止めない。</item>
 /// </list>
 /// <para>
 /// 動画が消えた・埋め込めなくなった・日本で再生できなくなった商品は、取り込み状態を
@@ -67,19 +69,27 @@ public sealed class ArtTrackRefreshService
     {
         var rows = await _tracksRepo.GetArtTrackRefreshRowsAsync(ct).ConfigureAwait(false);
         var videoIds = rows.Select(r => r.YoutubeArtTrackId).Distinct(StringComparer.Ordinal).ToList();
-        var details = await _api.GetVideoDetailsAsync(videoIds, ct).ConfigureAwait(false);
+
+        // 問い合わせ直しても時間切れだった要求の動画は、消えたかどうかが分からない。消さず、前の値のまま残す
+        // （確認時刻も進めないので、次の回に確かめ直す）。1 要求の詰まりで再確認とデプロイ全体を止めないため。
+        var first = await _api.GetVideoDetailsAllowingTimeoutAsync(videoIds, ct).ConfigureAwait(false);
+        var details = first.Details;
+        var uncheckedIds = new HashSet<string>(first.UncheckedIds, StringComparer.Ordinal);
 
         // 公開中の動画でも 1 回の応答から抜けることがある（2026-10-31 に公開中の 15 本が抜けた）。
         // 応答に無かった動画だけをもう一度問い合わせ、返ってきたものは消さずに扱う（抜けた 50 本ごとに 1 ユニット）。
-        var missingIds = videoIds.Where(id => !details.ContainsKey(id)).ToList();
+        var missingIds = videoIds.Where(id => !details.ContainsKey(id) && !uncheckedIds.Contains(id)).ToList();
         int recheckedVideos = missingIds.Count;
+        int recoveredVideos = 0;
         if (missingIds.Count > 0)
         {
-            var retried = await _api.GetVideoDetailsAsync(missingIds, ct).ConfigureAwait(false);
-            if (retried.Count > 0)
+            var retried = await _api.GetVideoDetailsAllowingTimeoutAsync(missingIds, ct).ConfigureAwait(false);
+            uncheckedIds.UnionWith(retried.UncheckedIds);
+            recoveredVideos = retried.Details.Count;
+            if (retried.Details.Count > 0)
             {
                 var merged = new Dictionary<string, YouTubeVideoDetail>(details, StringComparer.Ordinal);
-                foreach (var kv in retried) merged[kv.Key] = kv.Value;
+                foreach (var kv in retried.Details) merged[kv.Key] = kv.Value;
                 details = merged;
             }
         }
@@ -89,13 +99,20 @@ public sealed class ArtTrackRefreshService
             TrackCount = rows.Count,
             VideoCount = videoIds.Count,
             RecheckedVideoCount = recheckedVideos,
-            RecoveredVideoCount = recheckedVideos - videoIds.Count(id => !details.ContainsKey(id)),
+            RecoveredVideoCount = recoveredVideos,
+            UncheckedVideoCount = uncheckedIds.Count,
         };
         var assignments = new List<ArtTrackAssignment>(rows.Count);
         var productsToReview = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var r in rows)
         {
+            if (uncheckedIds.Contains(r.YoutubeArtTrackId))
+            {
+                // 確かめられなかった動画のトラックは書き込みに渡さない（DB の値も確認時刻もそのまま）。
+                result.UncheckedTrackCount++;
+                continue;
+            }
             if (!details.TryGetValue(r.YoutubeArtTrackId, out var detail))
             {
                 result.Changes.Add(new ArtTrackRefreshChange(r, ArtTrackRefreshChangeKind.Removed));
@@ -209,6 +226,12 @@ public sealed class ArtTrackRefreshResult
 
     /// <summary>もう一度の問い合わせで返ってきたので、消さなかった動画の件数。</summary>
     public int RecoveredVideoCount { get; set; }
+
+    /// <summary>問い合わせ直しても時間切れで確かめられず、前の値のまま残した動画の件数。</summary>
+    public int UncheckedVideoCount { get; set; }
+
+    /// <summary>確かめられなかった動画を指すため、前の値のまま残したトラックの件数。</summary>
+    public int UncheckedTrackCount { get; set; }
 
     /// <summary>変化があったトラック。</summary>
     public List<ArtTrackRefreshChange> Changes { get; } = new();

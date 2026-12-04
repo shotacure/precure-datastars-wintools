@@ -48,7 +48,8 @@ public sealed class SearchConsoleSitemapService
         string sitemapUrl = _config.BaseUrl + "/sitemap.xml";
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            // 宛先の住所を 1 つずつ試し、IPv6 の経路が通っていなくても IPv4 へ移る（FallbackHttp）。
+            using var http = PrecureDataStars.Data.Net.FallbackHttp.CreateClient(TimeSpan.FromSeconds(30));
             string token = await FetchAccessTokenAsync(http, _config.SearchConsoleKeyFile, ct).ConfigureAwait(false);
             var url = ApiBase + Uri.EscapeDataString(_config.SearchConsoleSite) + "/sitemaps/" + Uri.EscapeDataString(sitemapUrl);
             using var req = new HttpRequestMessage(HttpMethod.Put, url);

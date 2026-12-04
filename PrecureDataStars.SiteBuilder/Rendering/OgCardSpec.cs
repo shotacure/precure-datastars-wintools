@@ -206,6 +206,22 @@ public sealed record OgCardSpec(
     public int TitleMaxLines { get; init; }
 
     /// <summary>
+    /// 見出しが最大行数（<see cref="TitleMaxLines"/>）にどの大きさでも収まらないときに限って許す行数。0 なら許さない（最小の大きさで切って「…」を付ける）。
+    /// 最大行数に収まる見出しは今までどおりの組みのままで、収まらない見出しだけを、この行数まで折って全部出す（音楽商品の長い題）。
+    /// 既定値のときは JSON に出さず、既存のカードの作り置きの鍵を変えない。
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int TitleOverflowMaxLines { get; init; }
+
+    /// <summary>
+    /// 見出しを空白（語の切れ目）で折ることを先にするか。true なら、空白で区切ったかたまりを行へ順に積み、
+    /// 1 かたまりが 1 行に入らないときに限ってその中で折る（音楽商品の題の「オリジナル・｜サウンドトラック」のような語の途中の折り返しを避ける）。
+    /// 既定値のときは JSON に出さず、既存のカードの作り置きの鍵を変えない。
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TitleBreakAtSpaces { get; init; }
+
+    /// <summary>
     /// 流し込みの事実行（<see cref="InlineFacts"/>）の値を組む書体の名前（「FOT-筑紫新聞明朝 Pr6N L」のように Windows に見える書体名）。
     /// precure.news の記事のカードで、要約を新聞の本文の書体で組むために使う。空なら本文の書体。見つからなければ本文の書体で描き、警告になる。
     /// 既定値のときは JSON に出さず、既存のカードの作り置きの鍵を変えない。

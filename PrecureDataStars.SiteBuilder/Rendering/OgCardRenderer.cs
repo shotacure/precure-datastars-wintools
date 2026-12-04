@@ -1057,7 +1057,8 @@ public sealed partial class OgCardRenderer : IDisposable
         else
         {
             using var titleFont = new SKFont(spec.HeroVoice ? _brandTypeface : titleTypeface, titleSizes[^1]);
-            var titleLines = FitTitleCondensed(spec.Title, titleFont, paint, contentWidth, titleSizes, TitleMaxLinesFor(spec), wrapTitle);
+            var titleLines = FitTitleCondensed(spec.Title, titleFont, paint, contentWidth, titleSizes, TitleMaxLinesFor(spec), wrapTitle,
+                spec.TitleOverflowMaxLines, spec.TitleBreakAtSpaces);
             paint.Color = spec.HeroVoice ? HeroTitleColor : Foreground;
             foreach (var line in titleLines)
             {
@@ -2794,15 +2795,29 @@ public sealed partial class OgCardRenderer : IDisposable
     /// <summary>
     /// 見出しが規定行数に収まる最大の文字サイズを候補から選び、その組版結果（行配列）を返す。
     /// <paramref name="font"/> の <see cref="SKFont.Size"/> は採用したサイズに書き換わる。
-    /// どの候補でも収まらない場合は最小サイズで規定行数に切り詰め、末尾へ省略記号を付ける。
+    /// どの候補でも収まらない場合は、<paramref name="overflowMaxLines"/> が規定行数より多ければ、最小サイズのままその行数まで折る
+    /// （規定行数に収まる見出しの組みは変えず、収まらない見出しだけを、規定行数で試した最後の大きさのまま行を増やして全部出す。
+    /// 大きな字に戻すと見出しが高くなり、下の事実行が入りきらなくなる）。
+    /// それでも収まらなければ最小サイズで切り詰め、末尾へ省略記号を付ける。
     /// </summary>
-    private List<string> FitTitle(string title, SKFont font, SKPaint paint, float maxWidth, float[] sizeCandidates, int maxLines)
+    private List<string> FitTitle(string title, SKFont font, SKPaint paint, float maxWidth, float[] sizeCandidates, int maxLines, int overflowMaxLines = 0,
+        bool breakAtSpaces = false)
     {
+        List<string> Wrap(int lineLimit) => breakAtSpaces
+            ? WrapTitleAtSpaces(title, font, paint, maxWidth)
+            : WrapText(title, font, paint, maxWidth, lineLimit);
         var lines = new List<string>();
         foreach (var size in sizeCandidates)
         {
             font.Size = size;
-            lines = WrapText(title, font, paint, maxWidth, maxLines + 1);
+            lines = Wrap(maxLines + 1);
+            if (lines.Count <= maxLines) return lines;
+        }
+        if (overflowMaxLines > maxLines)
+        {
+            maxLines = overflowMaxLines;
+            font.Size = sizeCandidates[^1];
+            lines = Wrap(maxLines + 1);
             if (lines.Count <= maxLines) return lines;
         }
         lines = lines.Take(maxLines).ToList();
@@ -2813,10 +2828,12 @@ public sealed partial class OgCardRenderer : IDisposable
     /// <summary>
     /// 見出しを組む。<paramref name="wrapFirst"/> なら、まず等幅のまま 2 行に折ることを、候補の大きい文字サイズから順に試す
     /// （<see cref="WrapTitleTwoLines"/>。よい切れ目が無ければ折らない）。折らないときは候補の最大の文字サイズで 1 行に詰め（<see cref="CondenseToFit"/>）、
-    /// 詰めても 1 行に収まらなければ等幅に戻して <see cref="FitTitle"/> で文字サイズを下げ、規定行数に折り返す。
+    /// 詰めても 1 行に収まらなければ等幅に戻して <see cref="FitTitle"/> で文字サイズを下げ、規定行数に折り返す
+    /// （規定行数にどの大きさでも収まらなければ、<paramref name="overflowMaxLines"/> の行数まで折る）。
     /// <paramref name="font"/> の文字サイズ・書体・長体の率は採用した組みのものに書き換わる。
     /// </summary>
-    private List<string> FitTitleCondensed(string title, SKFont font, SKPaint paint, float maxWidth, float[] sizeCandidates, int maxLines, bool wrapFirst = false)
+    private List<string> FitTitleCondensed(string title, SKFont font, SKPaint paint, float maxWidth, float[] sizeCandidates, int maxLines, bool wrapFirst = false,
+        int overflowMaxLines = 0, bool breakAtSpaces = false)
     {
         font.ScaleX = 1f;
         if (wrapFirst && maxLines >= 2)
@@ -2824,13 +2841,43 @@ public sealed partial class OgCardRenderer : IDisposable
             foreach (var size in sizeCandidates)
             {
                 font.Size = size;
-                if (WrapTitleTwoLines(title, font, maxWidth) is { } wrapped) return wrapped;
+                if (breakAtSpaces)
+                {
+                    // 空白で折る見出しは、空白で区切ったかたまりを積んで規定行数に入るかを見る。
+                    var byWords = WrapTitleAtSpaces(title, font, paint, maxWidth);
+                    if (byWords.Count <= maxLines) return byWords;
+                }
+                else if (WrapTitleTwoLines(title, font, maxWidth) is { } wrapped) return wrapped;
             }
         }
         font.Size = sizeCandidates[0];
         if (CondenseToFit(font, () => WrapText(title, font, paint, maxWidth, 2).Count <= 1))
             return WrapText(title, font, paint, maxWidth, 1);
-        return FitTitle(title, font, paint, maxWidth, sizeCandidates, maxLines);
+        return FitTitle(title, font, paint, maxWidth, sizeCandidates, maxLines, overflowMaxLines, breakAtSpaces);
+    }
+
+    /// <summary>
+    /// 見出しを空白（半角・全角）で区切ったかたまりに分け、1 行に入るだけ順に積んで折る（<see cref="OgCardSpec.TitleBreakAtSpaces"/>）。
+    /// 1 かたまりだけで 1 行に入らないときに限り、そのかたまりを <see cref="WrapText"/> で中で折る。行数は打ち切らずに返す。
+    /// </summary>
+    private List<string> WrapTitleAtSpaces(string title, SKFont font, SKPaint paint, float maxWidth)
+    {
+        var lines = new List<string>();
+        string current = "";
+        foreach (var word in title.Split(new[] { ' ', '　' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string joined = current.Length == 0 ? word : current + " " + word;
+            if (Measure(font, joined) <= maxWidth) { current = joined; continue; }
+            if (current.Length > 0) lines.Add(current);
+            current = "";
+            if (Measure(font, word) <= maxWidth) { current = word; continue; }
+            // 1 かたまりが 1 行に入らない：その中で折り、最後の行は次のかたまりを続けて積めるよう残す。
+            var parts = WrapText(word, font, paint, maxWidth, int.MaxValue);
+            for (int i = 0; i < parts.Count - 1; i++) lines.Add(parts[i]);
+            current = parts.Count > 0 ? parts[^1] : "";
+        }
+        if (current.Length > 0) lines.Add(current);
+        return lines;
     }
 
     /// <summary>2 行に折った見出しの 2 行目に求める最低の幅（本文の幅に対する比）。これより短い 2 行目（「100」「スト」だけ）にはしない。</summary>

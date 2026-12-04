@@ -1056,6 +1056,11 @@ public sealed class ProductsGenerator
             Watermark = seriesTitle,
             // 数の枠が無くても、見出しは所属の下に置く組み（2 行に折れるなら折る）のままにする。
             KeepDenseLayout = true,
+            // 長い題は、2 行にどの大きさでも入らないときだけ 4 行まで折って全部出す（「…」で切らない）。
+            // 空白で折ると、いちばん長い題（オープニング&エンディングテーマの盤）は 4 行になる。
+            TitleOverflowMaxLines = 4,
+            // 題は空白（語の切れ目）で折ることを先にする（「オリジナル・｜サウンドトラック」のような語の途中で折らない）。
+            TitleBreakAtSpaces = true,
             InlineFacts = facts
         };
     }

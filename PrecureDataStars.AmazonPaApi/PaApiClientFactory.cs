@@ -25,11 +25,12 @@ public static class PaApiClientFactory
     /// <see cref="HttpClient"/> は本プロセス内で 1 個共有する。Creators API は OAuth 2.0 のトークン取得 +
     /// API 呼び出しで 2 種類の HTTP 通信先があるが、ホスト切替は <see cref="HttpRequestMessage"/> 側の
     /// 絶対 URL で扱うため単一 <see cref="HttpClient"/> で問題ない。
+    /// つなぎ方は <see cref="PrecureDataStars.Data.Net.FallbackHttp"/>（宛先の IPv6 と IPv4 の住所を交互に短い時間で試す）で、
+    /// 手元の IPv6 の経路が通っていないときも、1 つめの住所の待ちだけで IPv4 へ移る。
+    /// 1 要求の時間切れは 20 秒。時間切れの要求は <see cref="PaApiClient"/> が間を置いて問い合わせ直す。
     /// </summary>
-    private static readonly HttpClient SharedHttp = new HttpClient
-    {
-        Timeout = TimeSpan.FromSeconds(20)
-    };
+    private static readonly HttpClient SharedHttp =
+        PrecureDataStars.Data.Net.FallbackHttp.CreateClient(TimeSpan.FromSeconds(20));
 
     /// <summary>
     /// App.config から設定を読み出して <see cref="PaApiClient"/> を構築する。

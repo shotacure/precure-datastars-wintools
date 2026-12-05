@@ -223,14 +223,45 @@ public sealed class PaApiClient
     private const int MaxRateLimitRetries = 5;
 
     /// <summary>
-    /// 共通 POST。<see cref="OAuth2TokenProvider"/> からアクセストークンを取得し、
+    /// 1 要求が時間切れ（<see cref="HttpClient.Timeout"/>）になったときに、問い合わせ直すまでの間。
+    /// 要素の数が問い合わせ直す回数（2 回）で、それでも時間切れなら <see cref="PaApiTimeoutException"/> を投げる。
+    /// </summary>
+    private static readonly TimeSpan[] TimeoutRetryDelays = { TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15) };
+
+    /// <summary>
+    /// 共通 POST（<see cref="PostOnceAsync"/>）を、時間切れのときだけ <see cref="TimeoutRetryDelays"/> の間を置いて問い合わせ直す。
+    /// トークンの取得の時間切れも同じに扱う（トークンは要求のたびに <see cref="PostOnceAsync"/> の中で取り直す）。
+    /// 問い合わせ直しても時間切れなら <see cref="PaApiTimeoutException"/> を投げる。
+    /// 呼び出し側の取り消し（<paramref name="ct"/>）による中断は問い合わせ直さない。
+    /// </summary>
+    private async Task<string> PostAsync(string path, object body, CancellationToken ct)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return await PostOnceAsync(path, body, ct).ConfigureAwait(false);
+            }
+            catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+            {
+                // HttpClient.Timeout による打ち切りは TaskCanceledException で届く（呼び出し側の取り消しとは ct で見分ける）。
+                if (attempt >= TimeoutRetryDelays.Length)
+                    throw new PaApiTimeoutException(
+                        $"Creators API request timed out {attempt + 1} times (path={path})", ex);
+                await Task.Delay(TimeoutRetryDelays[attempt], ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 共通 POST の 1 回ぶん。<see cref="OAuth2TokenProvider"/> からアクセストークンを取得し、
     /// <c>Authorization</c> / <c>x-marketplace</c> ヘッダと JSON ボディを乗せて送信する。
     /// HTTP 429（Too Many Requests）/ 503（Service Unavailable）の場合はスキップせず、
     /// <c>Retry-After</c> ヘッダ（あれば）または指数バックオフ（2,4,8,16,30 秒）で待ってから
     /// 最大 <see cref="MaxRateLimitRetries"/> 回リトライする。それ以外の HTTP エラー、または
     /// リトライ上限に達した場合はレスポンス本文を含む例外で投げ直す。
     /// </summary>
-    private async Task<string> PostAsync(string path, object body, CancellationToken ct)
+    private async Task<string> PostOnceAsync(string path, object body, CancellationToken ct)
     {
         string token = await _tokenProvider.GetAccessTokenAsync(ct).ConfigureAwait(false);
         string jsonBody = JsonSerializer.Serialize(body);

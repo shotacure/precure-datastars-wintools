@@ -19,4 +19,10 @@
     <PackageReference Include="System.Configuration.ConfigurationManager" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 外の API へのつなぎ方（IPv6 と IPv4 を交互に試す FallbackHttp）を使うため。
+         利用側の Catalog と AmazonSync は、どちらも元から Data を参照している。 -->
+    <ProjectReference Include="..\PrecureDataStars.Data\PrecureDataStars.Data.csproj" />
+  </ItemGroup>
+
 </Project>

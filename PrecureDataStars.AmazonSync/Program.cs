@@ -482,6 +482,8 @@ public static class Program
     /// （Amazon が答えたうえで画像が無かった扱い）。まとめた要求が失敗したときはその分を 1 件ずつ引き直し、
     /// それでも失敗した ASIN だけを失敗に入れる（無効な ASIN が 1 つ混ざっただけで、同じ組のほかの ASIN まで
     /// 取り直せなくなるのを避ける）。各リクエストの後に <see cref="RateLimitDelayMs"/> 待つ。
+    /// 問い合わせ直しても時間切れ（<see cref="PaApiTimeoutException"/>）になったら、Amazon に届かないものとして
+    /// そこで引くのをやめ、まだ答えの無い ASIN を全部失敗に入れる（呼び出し側は、その分の今の値を残して次の巡回で取り直す）。
     /// </summary>
     private static async Task<(Dictionary<string, string> Urls, Dictionary<string, string> Eans, HashSet<string> Failed)> FetchImageUrlsAsync(
         PaApiClient paApi, IEnumerable<string?> asins)
@@ -497,8 +499,9 @@ public static class Program
 
         var chunks = distinct.Chunk(GetItemsBatchSize).ToList();
         Console.WriteLine($"ASIN {distinct.Count} 件を {GetItemsBatchSize} 件ずつ {chunks.Count} 回で引きます。");
-        foreach (var chunk in chunks)
+        for (int ci = 0; ci < chunks.Count; ci++)
         {
+            var chunk = chunks[ci];
             try
             {
                 var items = await paApi.GetItemsAsync(chunk, CancellationToken.None);
@@ -509,17 +512,30 @@ public static class Program
                 }
                 await Task.Delay(RateLimitDelayMs);
             }
+            catch (PaApiTimeoutException ex)
+            {
+                MarkRemainingFailed(chunks, ci, 0, failed, ex);
+                break;
+            }
             catch (Exception ex)
             {
                 Console.WriteLine($"  ! まとめた取得に失敗（{string.Join(", ", chunk)}）: {ex.Message}。1 件ずつ引き直します。");
                 await Task.Delay(RateLimitDelayMs);
-                foreach (var asin in chunk)
+                bool timedOut = false;
+                for (int ai = 0; ai < chunk.Length; ai++)
                 {
+                    var asin = chunk[ai];
                     try
                     {
                         var item = await paApi.GetItemAsync(asin, CancellationToken.None);
                         if (item?.LargeImageUrl is { Length: > 0 } u) urls[asin] = u;
                         if (item?.Ean is { Length: > 0 } e) eans[asin] = e.Trim();
+                    }
+                    catch (PaApiTimeoutException ex1)
+                    {
+                        MarkRemainingFailed(chunks, ci, ai, failed, ex1);
+                        timedOut = true;
+                        break;
                     }
                     catch (Exception ex1)
                     {
@@ -528,10 +544,26 @@ public static class Program
                     }
                     await Task.Delay(RateLimitDelayMs);
                 }
+                if (timedOut) break;
             }
         }
         Console.WriteLine();
         return (urls, eans, failed);
+    }
+
+    /// <summary>
+    /// 時間切れで引くのをやめるときに、<paramref name="chunks"/> の <paramref name="chunkIndex"/> 番目の組の
+    /// <paramref name="asinIndex"/> 番目から後ろの ASIN を全部 <paramref name="failed"/> に入れ、警告を出す。
+    /// </summary>
+    private static void MarkRemainingFailed(
+        IReadOnlyList<string[]> chunks, int chunkIndex, int asinIndex, HashSet<string> failed, PaApiTimeoutException ex)
+    {
+        int before = failed.Count;
+        for (int ci = chunkIndex; ci < chunks.Count; ci++)
+            foreach (var asin in chunks[ci].Skip(ci == chunkIndex ? asinIndex : 0))
+                failed.Add(asin);
+        Console.WriteLine($"  ! 警告: Amazon への問い合わせが時間切れでした（{ex.Message}）。"
+            + $"残りの ASIN {failed.Count - before} 件は引かずに、今の画像を残して次の巡回で取り直します。");
     }
 
     /// <summary>
@@ -637,6 +669,8 @@ public static class Program
     /// 売られていると見なすのは、新品を Amazon.co.jp 本体が売っていて、在庫あり（残りわずかを含む）か予約受付中で、カートに入る出品があるとき
     /// （<see cref="PaListing.IsSoldNewByAmazon"/>）。Amazon が答えたうえで商品や出品が無かった ASIN は、売られていないとする。
     /// 通信・応答の失敗は例外のまま上げ、何も書き換えない（前の状態のまま、次の点検で確かめ直す）。
+    /// ただし、問い合わせ直しても時間切れ（<see cref="PaApiTimeoutException"/>）だったときは、警告を出して何も書き換えずに
+    /// 0 で終える（本番デプロイの前の点検が、Amazon に届かないだけで本番の反映まで止めないように）。
     /// </summary>
     private static async Task<int> RunShopCheckAsync(PaApiClient paApi, IConnectionFactory factory, bool dryRun, bool all)
     {
@@ -660,12 +694,21 @@ public static class Program
 
         // 全部の ASIN の答えがそろってから書き戻す（途中で通信に失敗したら、何も書き換えない）。
         var itemsByAsin = new Dictionary<string, PaItem>(StringComparer.Ordinal);
-        for (int i = 0; i < asins.Count; i += GetItemsBatchSize)
+        try
         {
-            if (i > 0) await Task.Delay(RateLimitDelayMs);
-            var batch = asins.Skip(i).Take(GetItemsBatchSize).ToList();
-            foreach (var item in await paApi.GetItemsAsync(batch, CancellationToken.None, PaResourceSet.Offers))
-                itemsByAsin[item.Asin] = item;
+            for (int i = 0; i < asins.Count; i += GetItemsBatchSize)
+            {
+                if (i > 0) await Task.Delay(RateLimitDelayMs);
+                var batch = asins.Skip(i).Take(GetItemsBatchSize).ToList();
+                foreach (var item in await paApi.GetItemsAsync(batch, CancellationToken.None, PaResourceSet.Offers))
+                    itemsByAsin[item.Asin] = item;
+            }
+        }
+        catch (PaApiTimeoutException ex)
+        {
+            Console.WriteLine($"警告: Amazon への問い合わせが時間切れでした（{ex.Message}）。"
+                + "何も書き換えずに、前の点検の結果のまま終えます（次の点検で確かめ直します）。");
+            return 0;
         }
 
         var now = DateTime.Now;
